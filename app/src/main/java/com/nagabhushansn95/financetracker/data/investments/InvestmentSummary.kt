@@ -19,7 +19,9 @@ import com.nagabhushansn95.financetracker.data.db.entity.TransactionKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 
 /** One instrument with its position, as the lists show it. [security] is set for stocks and funds. */
@@ -45,6 +47,12 @@ data class HoldingRow(
     /** Held profit over the cost of what is held, or null when nothing is held. */
     val heldProfitPct: Double?
         get() = if (position.units > Position.UNIT_EPSILON && position.costHeld > 0) heldProfit / position.costHeld else null
+
+    /** Whether any of it is still held. */
+    val held: Boolean get() = position.units > Position.UNIT_EPSILON
+
+    /** Held and realised profit together, as the summary lines count their total. */
+    val totalProfit: Double get() = (if (held) heldProfit else 0.0) + position.realised
 
     /** What the list rows show: the short name when there is one, else the instrument's name. */
     val shownName: String get() = security?.shortName?.takeIf { it.isNotBlank() } ?: instrument.name
@@ -138,10 +146,12 @@ object InvestmentSummaryBuilder {
                 db.summaryGroupDao().observeAll(),
             ) { f, x, p, g -> Quad(f, x, p, g) },
         ) { a, r, g, fx -> Quad(a, r, g, fx) }
-        return combine(
-            data,
-            more
-        ) { (instruments, categories, transactions, securitiesAndEvents), (accounts, riskLevels, goal, fdFxPolicies) ->
+        // Only the latest inputs matter: while one summary is being built, newer inputs replace each other rather
+        // than queue up. A price refresh writes one security after another, and without this every one of those
+        // writes would be summed up in turn, the screens trailing far behind the refresh.
+        return combine(data, more) { d, m -> d to m }.conflate().map { (d, m) ->
+            val (instruments, categories, transactions, securitiesAndEvents) = d
+            val (accounts, riskLevels, goal, fdFxPolicies) = m
             val (fixedDeposits, fxRates, policies, groups) = fdFxPolicies
             build(
                 instruments,

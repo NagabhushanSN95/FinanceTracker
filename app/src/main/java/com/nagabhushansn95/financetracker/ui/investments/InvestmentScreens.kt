@@ -5,11 +5,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -35,7 +33,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nagabhushansn95.financetracker.data.db.entity.AccountType
-import com.nagabhushansn95.financetracker.data.investments.HoldingRow
 import com.nagabhushansn95.financetracker.data.investments.InvestmentSummary
 import com.nagabhushansn95.financetracker.data.investments.SummaryLine
 import com.nagabhushansn95.financetracker.ui.common.LoadingOrMessage
@@ -228,28 +225,4 @@ internal fun SectionTitle(text: String) {
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
     )
     HorizontalDivider()
-}
-
-@Composable
-internal fun ProfitLine(h: HoldingRow) {
-    Row {
-        val held = h.heldProfit
-        Text(
-            "Held ${MoneyFormat.amount(held)}" + (h.heldProfitPct?.let { " (${pct(it)})" } ?: ""),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (held < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            "Realised ${MoneyFormat.amount(h.position.realised)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = if (h.position.realised < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            "XIRR ${pct(h.xirr)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
 }

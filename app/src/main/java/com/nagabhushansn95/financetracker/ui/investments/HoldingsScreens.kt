@@ -4,12 +4,13 @@ import android.app.Application
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -94,6 +96,11 @@ import com.nagabhushansn95.financetracker.data.prefs.AppPreferences
 import com.nagabhushansn95.financetracker.data.prefs.HoldingListPrefs
 import com.nagabhushansn95.financetracker.data.prices.AmfiNav
 import com.nagabhushansn95.financetracker.data.prices.AmfiScheme
+import com.nagabhushansn95.financetracker.data.prices.PriceHistory
+import com.nagabhushansn95.financetracker.data.prices.PriceHistoryDatabase
+import com.nagabhushansn95.financetracker.data.prices.PriceScores
+import com.nagabhushansn95.financetracker.data.prices.PriceStatus
+import com.nagabhushansn95.financetracker.data.prices.PriceUpdates
 import com.nagabhushansn95.financetracker.data.repository.HoldingsRepository
 import com.nagabhushansn95.financetracker.ui.common.AccountField
 import com.nagabhushansn95.financetracker.ui.common.BackAndMenu
@@ -112,28 +119,38 @@ import com.nagabhushansn95.financetracker.ui.common.StatCell
 import com.nagabhushansn95.financetracker.ui.theme.appTopBarColors
 import com.nagabhushansn95.financetracker.ui.transaction.InstrumentPickerSheet
 import com.nagabhushansn95.financetracker.ui.transaction.typeTitle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
 
 /**
- * Sort keys of the Stocks and Mutual funds lists. [defaultDescending]: the direction a key starts in (largest
- * amounts first). Ties fall back to the shown name.
+ * Sort keys of the Stocks and Mutual funds lists: the name, the date, and each metric a row can show (see
+ * [HoldingMetric]; the list offers the ones on show). [defaultDescending]: the direction a key starts in, largest
+ * amounts first, lowest position scores first. Ties fall back to the shown name.
  */
 enum class HoldingSort(val title: String, val defaultDescending: Boolean = false) {
-    NAME("Name"), DATE("Date"), INVESTED("Invested", true), VALUE("Current value", true),
-    PROFIT("Profit", true), PROFIT_PCT("Profit %", true), XIRR("XIRR", true);
+    NAME("Name"), DATE("Date"), INVESTED("Invested", true), VALUE("Current", true),
+    PROFIT("Held P/L", true), PROFIT_PCT("Profit %", true), XIRR("XIRR", true),
+    REALISED("Realised", true), TOTAL("Total P/L", true),
+    BOLLINGER("Boll %B"), DMA50("50 DMA"), WEEK52("52 wk");
 
     /**
-     * The order for the direction. Rows without the figure (no units held, no XIRR) come last either way. [DATE]
-     * reads differently by direction: oldest first goes by the first entry, newest first by the last.
+     * The order for the direction. Rows without the figure (no units held, no XIRR, no score) come last either way.
+     * [DATE] reads differently by direction: oldest first goes by the first entry, newest first by the last.
+     * [scores] gives a row's position scores, for the three keys that sort by them.
      */
-    fun comparator(descending: Boolean): Comparator<HoldingRow> {
+    fun comparator(
+        descending: Boolean,
+        scores: (HoldingRow) -> PriceScores? = { null },
+    ): Comparator<HoldingRow> {
         fun <K : Comparable<K>> by(key: (HoldingRow) -> K?): Comparator<HoldingRow> =
             compareBy(nullsLast(if (descending) reverseOrder<K>() else naturalOrder()), key)
 
@@ -142,9 +159,14 @@ enum class HoldingSort(val title: String, val defaultDescending: Boolean = false
             DATE -> by { dateOf(it, descending) }
             INVESTED -> by { it.position.costHeld.takeIf { c -> c > 0 } }
             VALUE -> by { it.currentValue.takeIf { v -> v > 0 } }
-            PROFIT -> by { it.heldProfit.takeIf { _ -> it.position.units > Position.UNIT_EPSILON } }
+            PROFIT -> by { it.heldProfit.takeIf { _ -> it.held } }
             PROFIT_PCT -> by { it.heldProfitPct }
             XIRR -> by { it.xirr?.takeIf { x -> x.isFinite() } }
+            REALISED -> by { it.position.realised.takeIf { _ -> it.position.firstDate != null } }
+            TOTAL -> by { it.totalProfit.takeIf { _ -> it.position.firstDate != null } }
+            BOLLINGER -> by { scores(it)?.bollinger?.valueOrNull }
+            DMA50 -> by { scores(it)?.dma50?.valueOrNull }
+            WEEK52 -> by { scores(it)?.week52?.valueOrNull }
         }
         return main.thenBy(NaturalOrder) { it.shownName }
     }
@@ -219,6 +241,28 @@ class HoldingsViewModel(application: Application) : AndroidViewModel(application
 
     private fun listPrefsOf(type: InstrumentType) =
         listPrefs.getOrPut(type) { MutableStateFlow(prefs.holdingList(type.name)) }
+
+    private val history = PriceHistory(PriceHistoryDatabase.getInstance(application).dao())
+
+    /**
+     * Where each holding's price stands against its own history, by instrument id; only for holdings with a price
+     * history, which the price refresh keeps for what is held.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val scores: StateFlow<Map<Long, PriceScores>> =
+        combine(
+            db.instrumentDao().observeListed(),
+            history.observeSeries()
+        ) { listed, series -> listed to series }
+            .mapLatest { (listed, series) -> history.scoresFor(listed, series, LocalDate.now()) }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** The app's one price refresh: whether it is running and how far it has got. */
+    val prices: StateFlow<PriceStatus> = PriceUpdates.status(application)
+
+    /** "Update prices" in the lists' menus: the hub's button, from here. */
+    fun refreshPrices() = PriceUpdates.refresh(getApplication())
 
     /** One-off outcome of a save or delete, shown in a snackbar. */
     val message = MutableStateFlow<String?>(null)
@@ -412,10 +456,7 @@ class HoldingsViewModel(application: Application) : AndroidViewModel(application
  * in the ⋮ menu, which also holds the Zerodha imports. The + buys: pick the holding (or add a new one) and the buy
  * sheet opens for it.
  */
-@OptIn(
-    ExperimentalMaterial3Api::class,
-    androidx.compose.foundation.layout.ExperimentalLayoutApi::class
-)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HoldingsListScreen(
     type: InstrumentType,
@@ -431,9 +472,22 @@ fun HoldingsListScreen(
     var query by rememberSaveable { mutableStateOf("") }
     val q = query.trim()
     val listPrefs by viewModel.listPrefs(type).collectAsStateWithLifecycle()
-    val sort = HoldingSort.entries.firstOrNull { it.name == listPrefs.sort } ?: HoldingSort.NAME
-    val descending = if (listPrefs.sort.isEmpty()) sort.defaultDescending else listPrefs.descending
+    val columns = HoldingMetric.parse(listPrefs.columns)
+    // The name, the date, and whichever metrics are on show; a key whose metric was taken off falls back to the name.
+    val sortOptions = listOf(HoldingSort.NAME, HoldingSort.DATE) + columns.map { it.sort }
+    val sort = sortOptions.firstOrNull { it.name == listPrefs.sort } ?: HoldingSort.NAME
+    val descending =
+        if (sort.name != listPrefs.sort) sort.defaultDescending else listPrefs.descending
     val grouped = listPrefs.grouped
+    val scores by viewModel.scores.collectAsStateWithLifecycle()
+    val prices by viewModel.prices.collectAsStateWithLifecycle()
+    var pickingColumns by remember { mutableStateOf(false) }
+    // A refresh that ends while the list is open says what it did.
+    var wasRefreshing by remember { mutableStateOf(prices.refreshing) }
+    LaunchedEffect(prices.refreshing) {
+        if (wasRefreshing && !prices.refreshing) prices.message?.let { snackbar.showSnackbar(it) }
+        wasRefreshing = prices.refreshing
+    }
     // Collapsed groups, as their keys joined by newlines (a saveable form of a set).
     var collapsedKeys by rememberSaveable { mutableStateOf("") }
     val collapsed = collapsedKeys.split('\n').filter { it.isNotEmpty() }.toSet()
@@ -507,6 +561,16 @@ fun HoldingsListScreen(
                 title = { Text(typeTitle(type)) },
                 navigationIcon = { BackAndMenu(onBack) },
                 actions = {
+                    if (prices.refreshing) {
+                        // The refresh as it goes: a circle that fills, with the count beside it.
+                        val tint = androidx.compose.material3.LocalContentColor.current
+                        PriceProgress(prices, color = tint)
+                        if (prices.total > 0) Text(
+                            "${prices.done} / ${prices.total}",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(start = 6.dp, end = 4.dp),
+                        )
+                    }
                     IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
                         Icon(
                             if (searching) Icons.Filled.Close else Icons.Filled.Search,
@@ -517,6 +581,11 @@ fun HoldingsListScreen(
                         Icon(Icons.Filled.MoreVert, contentDescription = "More")
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (prices.refreshing) "Updating prices…" else "Update prices") },
+                            enabled = !prices.refreshing,
+                            onClick = { menu = false; viewModel.refreshPrices() })
+                        HorizontalDivider()
                         if (soldOut.isNotEmpty()) {
                             DropdownMenuItem(
                                 text = { Text(if (showSoldOut) "Hide sold out" else "Show sold out") },
@@ -584,14 +653,22 @@ fun HoldingsListScreen(
                         .focusRequester(focus),
                 )
             } else item { TypeHeader(listOfNotNull(summary?.byType?.get(type))) }
-            item {
-                // Sort key with its direction, and whether the rows sit under their category headers.
-                FlowRow(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // The controls stay on screen while the list scrolls under them: the sort key with its direction, whether
+            // the rows sit under their category headers, and which metrics a row shows.
+            stickyHeader(key = "controls") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.background)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // Short labels, so the three fit a phone's width and none hides off the edge.
                     SortChip(
-                        options = HoldingSort.entries,
+                        compact = true,
+                        options = sortOptions,
                         selected = sort,
                         descending = descending,
                         titleOf = { it.title },
@@ -615,16 +692,21 @@ fun HoldingsListScreen(
                     FilterChip(
                         selected = grouped,
                         onClick = { viewModel.updateList(type) { it.copy(grouped = !grouped) } },
-                        label = { Text("Group by category") },
+                        label = { Text("Group") },
                         leadingIcon = if (grouped) {
                             {
                                 Icon(
                                     Icons.Filled.Check,
-                                    contentDescription = null,
+                                    contentDescription = "Grouped by category",
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                         } else null,
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { pickingColumns = true },
+                        label = { Text("Columns") },
                     )
                 }
             }
@@ -660,6 +742,8 @@ fun HoldingsListScreen(
                 key = { "$prefix:${it.instrument.id}" }) { h ->
                 HoldingListRow(
                     h,
+                    columns,
+                    scores[h.instrument.id],
                     dateNote(h)
                 ) { onOpen(h.instrument.id) }
             }
@@ -678,7 +762,7 @@ fun HoldingsListScreen(
             }
 
             // A section's rows in the chosen order: under category headers, or as one flat list.
-            val order = sort.comparator(descending)
+            val order = sort.comparator(descending) { scores[it.instrument.id] }
             fun section(prefix: String, views: List<HoldingView>) {
                 val sorted = views.map(state::rowFor).sortedWith(order)
                 if (grouped) sorted.groupBy { it.categoryName }.toSortedMap()
@@ -695,8 +779,21 @@ fun HoldingsListScreen(
                 item(key = "s:family") { SectionTitle("Family (not in the totals)") }
                 section("family", family)
             }
+            if (columns.any { it.isScore }) item(key = "s:scores") {
+                ScoresFootnote((held + family).map(state::rowFor).mapNotNull { h ->
+                    scores[h.instrument.id]?.asOf?.takeIf { _ -> h.held }?.let { h.shownName to it }
+                })
+            }
         }
     }
+    if (pickingColumns) HoldingColumnsDialog(
+        selected = columns,
+        onDone = { picked ->
+            pickingColumns = false
+            viewModel.updateList(type) { it.copy(columns = picked.map { m -> m.name }) }
+        },
+        onDismiss = { pickingColumns = false },
+    )
     importState.preview?.let { preview ->
         ZerodhaImportSheet(
             preview = preview,
@@ -857,57 +954,6 @@ private fun GroupHeader(title: String, count: Int, collapsed: Boolean, onToggle:
             contentDescription = if (collapsed) "Expand $title" else "Collapse $title",
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-    HorizontalDivider()
-}
-
-/**
- * Name with the value on the right; below, the symbol, units, average cost, price and cost (and [dateNote] when
- * the list is sorted by date); then the profit line.
- */
-@Composable
-private fun HoldingListRow(h: HoldingRow, dateNote: String?, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                // The short name when there is one; the holding's own screen shows the full name.
-                h.shownName,
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                MoneyFormat.amount(h.currentValue),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium
-            )
-        }
-        val units = h.position.units.takeIf { h.position.hasUnits }
-        // Per-unit figures are in the security's own currency (a dollar price beside a dollar average cost); the
-        // money figures are rupees.
-        val currency = h.security?.currency ?: "INR"
-        fun perUnit(x: Double) =
-            if (currency == "INR") "%.2f".format(x) else MoneyFormat.amount(x, currency)
-        val line = listOfNotNull(
-            h.security?.tickerOrNull,
-            units?.let { "${FdMath.plain(it)} units" },
-            h.native.averageCost?.let { "avg ${perUnit(it)}" },
-            h.unitPrice?.let { "price ${perUnit(it)}" }
-                ?: if (units != null && units > Position.UNIT_EPSILON) "no price" else null,
-            if (h.position.units > Position.UNIT_EPSILON) "invested ${MoneyFormat.amount(h.position.costHeld)}" else null,
-            h.instrument.owner.takeIf { it != Instrument.OWNER_SELF }?.let { "owner $it" },
-            dateNote,
-        ).joinToString(" · ").ifEmpty { "No entries yet" }
-        Text(
-            line,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (h.position.firstDate != null) ProfitLine(h)
     }
     HorizontalDivider()
 }

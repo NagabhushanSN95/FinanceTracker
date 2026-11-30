@@ -370,4 +370,16 @@ linkcolor = black
         \item A fourth chip, Custom, shows any one to four of the nine metrics; tap it again to change the pick, which is kept.
     \end{itemize}
 
+
+    \section{v5.2.0 (149)}\label{sec:149}
+    \begin{itemize}
+        \item Price position: three scores that place a fund's NAV or a stock's price against its own history, on the Mutual funds and Stocks \& ETFs lists. Boll \%B is the place inside the 20-day Bollinger band (not clamped), 50 DMA ranks today's gap to the 50-day average among the gaps of the last five years, and 52 wk ranks today's price among the prices of the last 52 weeks. Under 20 shows red, over 80 green, the rest blue. They do not depend on one's own transactions and are not combined.
+        \item A fund or stock younger than five years gets its 50 DMA score from the history there is, once that reaches a year, marked with a dagger; tapping the mark says since when. A score that cannot be given shows a dash, and tapping it says why. Plan in \texttt{PricePosition-v5.2.0-Plan.md}.
+        \item The rows of the two lists are new: the name on a line of its own, then the chosen figures three to a line, the profits in full and invested and current in the short form (in full when no more than two figures are picked). Columns picks any of ten (invested, current, XIRR, profit \%, held P/L, realised, total P/L and the three scores), separately for the two lists. The ticker, units, average cost and price are on the holding's own screen.
+        \item The sort key, Group and Columns stay at the top of the list while it scrolls. The sort key offers the name, the date and every figure on show.
+        \item Price histories are kept in a file of their own that is no part of the backup; the main database stays at schema 16. A fund's history comes once from mfapi.in, is kept only when it agrees with AMFI's NAV, and then grows by AMFI's daily NAV. A stock's comes from Yahoo's daily closing prices, never the running price, and is fetched again only when a split or bonus has rewritten the past. A listing Yahoo has no history for borrows that of the stock's other listing.
+        \item Update prices is also in the menu of both lists. A running update shows a circle that fills with a count beside it, goes on when the screen is left, and the first one, which fetches five years of history, takes longer.
+        \item While prices are being updated the investment screens are summed up for the latest state only, so they no longer trail behind the update.
+    \end{itemize}
+
 \end{document}

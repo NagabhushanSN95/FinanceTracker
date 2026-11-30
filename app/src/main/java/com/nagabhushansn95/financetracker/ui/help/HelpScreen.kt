@@ -51,8 +51,21 @@ private val SECTIONS = listOf(
         (fingerprint, pattern or PIN). The Investments card and the menu entry then appear, and stay while the app is in use and for five
         minutes after it goes to the background. Press and hold the card again to hide them.
     """,
+    "Price position" to """
+        The Mutual funds and Stocks & ETFs lists can show three scores that place today's price (or NAV) against the security's own history.
+        Columns on either list picks them, along with the other figures a row shows; the sort chip then sorts by any figure on show.
+        Boll %B (short term) is the place inside the 20-day Bollinger band: 0 at the lower band, 100 at the upper, and it can go beyond either.
+        50 DMA (medium term) ranks today's gap to the 50-day average among the gaps of the last five years.
+        52 wk (long term) ranks today's price among the prices of the last 52 weeks.
+        A lower score means the price is low against its own past: under 20 shows red, over 80 green, the rest blue.
+        The scores know nothing of what you bought or when, and they are three separate readings, not one verdict.
+        They use closing prices only, kept on the phone for what you hold and brought up to date by Update prices (on the Investments screen or in either list's menu).
+        The first update fetches five years of history and takes longer. Fund histories come from mfapi.in and are kept only when they agree with AMFI's own NAV.
+        A † marks a 50 DMA score ranked against less than five years, because the fund or stock is younger; a — means there is no score. Tap either to see why.
+        Funds whose NAV only climbs (arbitrage, liquid, debt) read near 100 on the two rankings; that is expected.
+    """,
     "Disclaimer" to """
-        The app does not connect to any bank or broker. Your data is yours; anyone with access to the phone can see it, so protect the phone.
+        The app does not connect to any bank or broker; prices come from Yahoo Finance, AMFI and mfapi.in, which are told only the symbol or scheme code. Your data is yours; anyone with access to the phone can see it, so protect the phone.
         The developer is not responsible for losses arising from use of the app or from lost data.
     """,
 )

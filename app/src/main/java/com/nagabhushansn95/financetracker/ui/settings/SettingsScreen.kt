@@ -135,7 +135,7 @@ fun SettingsScreen() {
                         )
                         Text(
                             "When Investments opens: stock prices and the USD/INR rate from Yahoo Finance, fund NAVs from AMFI. " +
-                                    "\"Update prices\" on the Investments screen fetches at any time. Prices are stored with their date and shown \"as of\".",
+                                    "\"Update prices\" on the Investments screen, or in the menu of the Stocks and Mutual funds lists, fetches at any time. Prices are stored with their date and shown \"as of\".",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

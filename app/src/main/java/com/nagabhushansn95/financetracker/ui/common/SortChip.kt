@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.rotate
 /**
  * "Sort: Maturity date" with the keys in a menu, and beside it an arrow button that flips the direction (up:
  * ascending, down: descending). Picking a key is the caller's chance to start it in its own natural direction.
+ * [compact] drops the "Sort:" where the chip shares a row with others and the arrow beside it says enough.
  */
 @Composable
 fun <T> SortChip(
@@ -32,6 +33,7 @@ fun <T> SortChip(
     titleOf: (T) -> String,
     onPick: (T) -> Unit,
     onFlip: () -> Unit,
+    compact: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -39,7 +41,7 @@ fun <T> SortChip(
             FilterChip(
                 selected = false,
                 onClick = { open = true },
-                label = { Text("Sort: ${titleOf(selected)}") },
+                label = { Text(if (compact) titleOf(selected) else "Sort: ${titleOf(selected)}") },
                 trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
             )
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {

@@ -45,14 +45,24 @@ data class RefreshResult(
  * Pulls today's prices onto the securities (last price, date and source YAHOO / AMFI) and the USD/INR rate into
  * `fx_rates`. Only active, held stocks and funds are fetched. A fund matched by name has its AMFI scheme code
  * (symbol, exchange AMFI) and ISIN written back so the next refresh matches directly.
+ *
+ * With a [history] the same pass keeps the price histories behind the position scores: a stock's quote request
+ * also brings its latest daily closes, a fund's NAV is added from the AMFI file already in hand, and [mfApi] is
+ * asked only for a fund's first history or for days missed. A history that fails leaves the price itself alone.
  */
 class PriceRefresher(
     private val db: AppDatabase,
     private val yahoo: YahooQuotes,
     private val amfi: AmfiNav,
     private val parallel: Int = 4,
+    private val history: PriceHistory? = null,
+    private val mfApi: MfApi? = null,
 ) {
-    suspend fun refresh(now: LocalDateTime = LocalDateTime.now()): RefreshResult = coroutineScope {
+    /** [onProgress] is told how many of the stocks and funds are done, out of how many. */
+    suspend fun refresh(
+        now: LocalDateTime = LocalDateTime.now(),
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): RefreshResult = coroutineScope {
         val instruments = db.instrumentDao().getListed().filter { it.instrument.active }
         val ledger = db.transactionDao().getAllWithInstrument()
         val positions = Holdings.positions(ledger, events = db.holdingEventDao().getAll())
@@ -70,16 +80,41 @@ class PriceRefresher(
         val failed = ArrayList<String>()
         val linked = ArrayList<String>()
         val stale = ArrayList<String>()
-        val staleBefore = now.toLocalDate().minusDays(STALE_DAYS)
+        val today = now.toLocalDate()
+        val staleBefore = today.minusDays(STALE_DAYS)
         val gate = Semaphore(parallel)
+        val instant = now.atZone(java.time.ZoneId.systemDefault()).toInstant()
+        // The histories to keep: those of what is held. A security that could not be reached keeps what it has.
+        val keep = java.util.Collections.synchronizedSet(HashSet<String>())
+        val total = stocks.size + funds.size
+        val done = java.util.concurrent.atomic.AtomicInteger()
+        fun tick() = onProgress(done.incrementAndGet(), total)
+        onProgress(0, total)
 
         val stockJobs = stocks.map { instrument ->
             async {
                 gate.withPermit {
-                    runCatching { yahoo.quoteAny(yahoo.tickers(instrument.security), staleBefore) }
-                        .onSuccess { q ->
+                    val tickers = yahoo.tickers(instrument.security)
+                    // The quote request doubles as the history's: it asks for the days since the history ends.
+                    val span =
+                        history?.let { runCatching { it.stockSpan(tickers, today) }.getOrNull() }
+                            ?: ChartSpan.Latest
+                    runCatching { yahoo.chartAny(tickers, staleBefore, span) }
+                        .onSuccess { chart ->
+                            val q = chart.quote
                             store(instrument.id, q.price, q.date, PriceSource.YAHOO, now)
                             if (q.date.isBefore(staleBefore)) synchronized(stale) { stale += "${instrument.security.symbol ?: instrument.name} (${q.date})" }
+                            history?.let { h ->
+                                runCatching { h.stockUpdate(chart, tickers, yahoo, instant, today) }
+                                    .onSuccess { keep += it }
+                                    .onFailure {
+                                        android.util.Log.w(
+                                            "PriceRefresher",
+                                            "History failed for ${chart.ticker}: ${it.message}"
+                                        )
+                                        keep += tickers.map(PriceHistory::stockKey)
+                                    }
+                            }
                         }
                         .onFailure {
                             android.util.Log.w(
@@ -89,8 +124,10 @@ class PriceRefresher(
                             synchronized(failed) {
                                 failed += instrument.security.symbol ?: instrument.name
                             }
+                            keep += tickers.map(PriceHistory::stockKey)
                         }
                         .isSuccess
+                        .also { tick() }
                 }
             }
         }
@@ -113,15 +150,22 @@ class PriceRefresher(
             }
         }
         var fundCount = 0
+        val fundHistories = ArrayList<kotlinx.coroutines.Deferred<Unit>>()
         if (funds.isNotEmpty()) {
             val schemes = runCatching { amfi.fetchAll() }.getOrElse {
                 android.util.Log.w("PriceRefresher", "AMFI NAV download failed", it)
                 synchronized(failed) { failed += "AMFI" }; emptyList()
             }
-            if (schemes.isNotEmpty()) for (instrument in funds) {
+            if (schemes.isEmpty()) funds.forEach {
+                keep += PriceHistory.keysOf(it)
+                tick()
+            }
+            else for (instrument in funds) {
                 val scheme = AmfiNav.match(instrument, schemes)
                 if (scheme == null) {
-                    failed += instrument.name
+                    synchronized(failed) { failed += instrument.name }
+                    keep += PriceHistory.keysOf(instrument)
+                    tick()
                     continue
                 }
                 // The link first (it rewrites the row), then the price.
@@ -138,12 +182,40 @@ class PriceRefresher(
                     linked += instrument.name
                 }
                 store(instrument.id, scheme.nav, scheme.date, PriceSource.AMFI, now)
-                if (scheme.date.isBefore(staleBefore)) stale += "${instrument.name} (${scheme.date})"
+                if (scheme.date.isBefore(staleBefore)) synchronized(stale) { stale += "${instrument.name} (${scheme.date})" }
                 fundCount++
+                keep += PriceHistory.fundKey(scheme.code)
+                // The NAV AMFI gave last time: a second day on which a fetched history can be checked against AMFI.
+                val previous =
+                    s.lastPrice?.takeIf { s.lastPriceSource == PriceSource.AMFI && s.symbol == scheme.code }
+                        ?.let { price -> s.lastPriceDate?.let { PricePoint(it, price) } }
+                if (history == null || mfApi == null) tick()
+                else fundHistories += async {
+                    gate.withPermit {
+                        runCatching {
+                            history.fundUpdate(
+                                scheme.code,
+                                PricePoint(scheme.date, scheme.nav),
+                                previous,
+                                mfApi,
+                                today
+                            )
+                        }.onFailure {
+                            android.util.Log.w(
+                                "PriceRefresher",
+                                "History failed for scheme ${scheme.code}: ${it.message}"
+                            )
+                        }
+                        tick()
+                    }
+                }
             }
         }
+        val stockCount = stockJobs.count { it.await() }
+        fundHistories.forEach { it.await() }
+        history?.let { h -> runCatching { h.retain(keep.toSet(), today) } }
         RefreshResult(
-            stocks = stockJobs.count { it.await() },
+            stocks = stockCount,
             funds = fundCount,
             usdInr = fxJob.await(),
             linked = linked,

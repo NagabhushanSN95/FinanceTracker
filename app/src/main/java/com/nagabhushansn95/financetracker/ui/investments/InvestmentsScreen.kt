@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nagabhushansn95.financetracker.data.db.entity.InstrumentType
 import com.nagabhushansn95.financetracker.data.investments.InvestmentSummary
+import com.nagabhushansn95.financetracker.data.prices.PriceStatus
 import com.nagabhushansn95.financetracker.ui.common.LoadingOrMessage
 import com.nagabhushansn95.financetracker.ui.common.MoneyFormat
 import com.nagabhushansn95.financetracker.ui.common.StatCell
@@ -229,16 +230,14 @@ private fun TotalsCard(s: InvestmentSummary, prices: PriceStatus, onRefresh: () 
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (prices.refreshing) "Updating prices…" else prices.message
+                    if (prices.refreshing) "Updating prices…" + (if (prices.total > 0) " ${prices.done} / ${prices.total}" else "")
+                    else prices.message
                         ?: "Stock prices from Yahoo Finance, fund NAVs from AMFI.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                if (prices.refreshing) CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp
-                )
+                if (prices.refreshing) PriceProgress(prices)
                 else TextButton(onClick = onRefresh) { Text("Update prices") }
             }
         }
@@ -379,4 +378,28 @@ private fun Tiles(s: InvestmentSummary, savings: SavingsGlance?, onNavigate: (St
             }
         }
     }
+}
+
+/**
+ * The circle of a running price refresh: it fills as the stocks and funds come in, and spins until the first count
+ * is known.
+ */
+@Composable
+internal fun PriceProgress(
+    prices: PriceStatus,
+    modifier: Modifier = Modifier,
+    color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
+) {
+    if (prices.total > 0) CircularProgressIndicator(
+        progress = { prices.done.toFloat() / prices.total },
+        modifier = modifier.size(20.dp),
+        color = color,
+        trackColor = color.copy(alpha = 0.25f),
+        strokeWidth = 2.dp,
+    )
+    else CircularProgressIndicator(
+        modifier = modifier.size(20.dp),
+        color = color,
+        strokeWidth = 2.dp
+    )
 }

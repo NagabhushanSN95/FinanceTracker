@@ -85,6 +85,7 @@ import com.nagabhushansn95.financetracker.ui.edit.MANAGE_TABS
 import com.nagabhushansn95.financetracker.ui.extras.ExtrasScreen
 import com.nagabhushansn95.financetracker.ui.help.AboutScreen
 import com.nagabhushansn95.financetracker.ui.help.HelpScreen
+import com.nagabhushansn95.financetracker.ui.investments.CombinedLedgerScreen
 import com.nagabhushansn95.financetracker.ui.investments.FixedDepositDetailScreen
 import com.nagabhushansn95.financetracker.ui.investments.FixedDepositsScreen
 import com.nagabhushansn95.financetracker.ui.investments.HoldingScreen
@@ -512,13 +513,36 @@ fun HomeScreen() {
                     HoldingsListScreen(
                         type = InstrumentType.STOCK,
                         onBack = { navController.popBackStack() },
-                        onOpen = { navController.navigate(InvestmentRoutes.holding(it)) })
+                        onOpen = { navController.navigate(InvestmentRoutes.holding(it)) },
+                        onCombined = {
+                            navController.navigate(
+                                InvestmentRoutes.combined(
+                                    InstrumentType.STOCK
+                                )
+                            )
+                        })
                 }
                 page(InvestmentRoutes.FUNDS) {
                     HoldingsListScreen(
                         type = InstrumentType.MUTUAL_FUND,
                         onBack = { navController.popBackStack() },
-                        onOpen = { navController.navigate(InvestmentRoutes.holding(it)) })
+                        onOpen = { navController.navigate(InvestmentRoutes.holding(it)) },
+                        onCombined = {
+                            navController.navigate(
+                                InvestmentRoutes.combined(
+                                    InstrumentType.MUTUAL_FUND
+                                )
+                            )
+                        })
+                }
+                page(
+                    InvestmentRoutes.COMBINED,
+                    arguments = listOf(navArgument("type") { type = NavType.StringType })
+                ) { entry ->
+                    CombinedLedgerScreen(
+                        type = InstrumentType.valueOf(entry.arguments!!.getString("type")!!),
+                        onBack = { navController.popBackStack() },
+                    )
                 }
                 page(
                     InvestmentRoutes.HOLDING,

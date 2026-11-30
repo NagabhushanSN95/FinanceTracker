@@ -29,6 +29,18 @@ data class HoldingListPrefs(
 )
 
 /**
+ * The combined ledger of the Stocks or of the Mutual funds list as it was last left: the holdings picked (instrument
+ * ids), the sort (a CombinedSort's name, empty meaning by date) and the kinds of entry shown (LedgerEntryGroup
+ * names, empty meaning all).
+ */
+data class CombinedLedgerPrefs(
+    val ids: List<Long> = emptyList(),
+    val sort: String = "",
+    val descending: Boolean = true,
+    val kinds: List<String> = emptyList(),
+)
+
+/**
  * The v5 app's own preferences file. Nothing here is shared with the 4.x app's "AllPreferences" file.
  */
 class AppPreferences(context: Context) {
@@ -264,6 +276,33 @@ class AppPreferences(context: Context) {
         .putString(KEY_HOLDING_PREFIX + type + "_sort", value.sort)
         .putBoolean(KEY_HOLDING_PREFIX + type + "_sort_desc", value.descending)
         .putString(KEY_HOLDING_PREFIX + type + "_columns", value.columns.joinToString(","))
+        .apply()
+
+    /**
+     * Which figures a ledger row of a stock or of a fund shows under its amount (names of LedgerFigure); one choice
+     * for every holding of the [type].
+     */
+    fun ledgerFigures(type: String): List<String> =
+        prefs.getString(KEY_HOLDING_PREFIX + type + "_ledger", null)?.split(",")
+            ?.filter { it.isNotBlank() } ?: emptyList()
+
+    fun setLedgerFigures(type: String, value: List<String>) = prefs.edit()
+        .putString(KEY_HOLDING_PREFIX + type + "_ledger", value.joinToString(",")).apply()
+
+    fun combinedLedger(type: String): CombinedLedgerPrefs = CombinedLedgerPrefs(
+        ids = prefs.getString(KEY_HOLDING_PREFIX + type + "_combined_ids", null)?.split(",")
+            ?.mapNotNull { it.toLongOrNull() } ?: emptyList(),
+        sort = prefs.getString(KEY_HOLDING_PREFIX + type + "_combined_sort", "") ?: "",
+        descending = prefs.getBoolean(KEY_HOLDING_PREFIX + type + "_combined_sort_desc", true),
+        kinds = prefs.getString(KEY_HOLDING_PREFIX + type + "_combined_kinds", null)?.split(",")
+            ?.filter { it.isNotBlank() } ?: emptyList(),
+    )
+
+    fun setCombinedLedger(type: String, value: CombinedLedgerPrefs) = prefs.edit()
+        .putString(KEY_HOLDING_PREFIX + type + "_combined_ids", value.ids.joinToString(","))
+        .putString(KEY_HOLDING_PREFIX + type + "_combined_sort", value.sort)
+        .putBoolean(KEY_HOLDING_PREFIX + type + "_combined_sort_desc", value.descending)
+        .putString(KEY_HOLDING_PREFIX + type + "_combined_kinds", value.kinds.joinToString(","))
         .apply()
 
     private fun set(key: String): Set<String> =

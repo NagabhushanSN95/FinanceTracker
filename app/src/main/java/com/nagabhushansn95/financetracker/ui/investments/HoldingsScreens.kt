@@ -82,6 +82,7 @@ import com.nagabhushansn95.financetracker.data.db.entity.Listed
 import com.nagabhushansn95.financetracker.data.db.entity.PendingDividend
 import com.nagabhushansn95.financetracker.data.db.entity.TransactionEntity
 import com.nagabhushansn95.financetracker.data.db.entity.TransactionKind
+import com.nagabhushansn95.financetracker.data.investments.EntryReturns
 import com.nagabhushansn95.financetracker.data.investments.FdMath
 import com.nagabhushansn95.financetracker.data.investments.HoldingEntries
 import com.nagabhushansn95.financetracker.data.investments.HoldingEntryKind
@@ -93,6 +94,7 @@ import com.nagabhushansn95.financetracker.data.investments.InvestmentSummary
 import com.nagabhushansn95.financetracker.data.investments.InvestmentSummaryBuilder
 import com.nagabhushansn95.financetracker.data.investments.Position
 import com.nagabhushansn95.financetracker.data.prefs.AppPreferences
+import com.nagabhushansn95.financetracker.data.prefs.CombinedLedgerPrefs
 import com.nagabhushansn95.financetracker.data.prefs.HoldingListPrefs
 import com.nagabhushansn95.financetracker.data.prices.AmfiNav
 import com.nagabhushansn95.financetracker.data.prices.AmfiScheme
@@ -241,6 +243,40 @@ class HoldingsViewModel(application: Application) : AndroidViewModel(application
 
     private fun listPrefsOf(type: InstrumentType) =
         listPrefs.getOrPut(type) { MutableStateFlow(prefs.holdingList(type.name)) }
+
+
+    /** The figures a ledger row of a holding of [type] shows under its amount: one choice for all of them. */
+    fun ledgerFigures(type: InstrumentType): StateFlow<List<LedgerFigure>> = ledgerFiguresOf(type)
+
+    fun setLedgerFigures(type: InstrumentType, figures: List<LedgerFigure>) {
+        ledgerFiguresOf(type).value = figures
+        prefs.setLedgerFigures(type.name, figures.map { it.name })
+    }
+
+    private fun ledgerFiguresOf(type: InstrumentType) = ledgerFigures.getOrPut(type) {
+        MutableStateFlow(LedgerFigure.parse(prefs.ledgerFigures(type.name), type))
+    }
+
+
+    /** The combined ledger of [type] as it was last left: the holdings picked, the sort and the filter. */
+    fun combinedLedger(type: InstrumentType): StateFlow<CombinedLedgerPrefs> = combinedOf(type)
+
+    fun updateCombined(type: InstrumentType, change: (CombinedLedgerPrefs) -> CombinedLedgerPrefs) {
+        val flow = combinedOf(type)
+        flow.value = change(flow.value).also { prefs.setCombinedLedger(type.name, it) }
+    }
+
+    private fun combinedOf(type: InstrumentType) =
+        combined.getOrPut(type) { MutableStateFlow(prefs.combinedLedger(type.name)) }
+
+    /**
+     * The ledger choices are held once for the app, not per screen: the list, a holding's screen and the combined
+     * ledger each have a view model of their own, and a pick made on one has to show on the others.
+     */
+    private companion object {
+        val ledgerFigures = mutableMapOf<InstrumentType, MutableStateFlow<List<LedgerFigure>>>()
+        val combined = mutableMapOf<InstrumentType, MutableStateFlow<CombinedLedgerPrefs>>()
+    }
 
     private val history = PriceHistory(PriceHistoryDatabase.getInstance(application).dao())
 
@@ -462,11 +498,14 @@ fun HoldingsListScreen(
     type: InstrumentType,
     onBack: () -> Unit,
     onOpen: (Long) -> Unit,
+    onCombined: () -> Unit = {},
     viewModel: HoldingsViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    var pickingCombined by remember { mutableStateOf(false) }
+    val combinedPrefs by viewModel.combinedLedger(type).collectAsStateWithLifecycle()
     var showSoldOut by rememberSaveable { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -585,6 +624,9 @@ fun HoldingsListScreen(
                             text = { Text(if (prices.refreshing) "Updating prices…" else "Update prices") },
                             enabled = !prices.refreshing,
                             onClick = { menu = false; viewModel.refreshPrices() })
+                        DropdownMenuItem(
+                            text = { Text("Combined ledger…") },
+                            onClick = { menu = false; pickingCombined = true })
                         HorizontalDivider()
                         if (soldOut.isNotEmpty()) {
                             DropdownMenuItem(
@@ -786,6 +828,18 @@ fun HoldingsListScreen(
             }
         }
     }
+    // The ledgers of several holdings as one: pick them here, and the pick is kept for the next time.
+    if (pickingCombined) CombinedLedgerPicker(
+        type = type,
+        state = state,
+        initial = combinedPrefs.ids.toSet(),
+        onDone = { ids ->
+            pickingCombined = false
+            viewModel.updateCombined(type) { it.copy(ids = ids) }
+            onCombined()
+        },
+        onDismiss = { pickingCombined = false },
+    )
     if (pickingColumns) HoldingColumnsDialog(
         selected = columns,
         onDone = { picked ->
@@ -977,8 +1031,6 @@ fun HoldingScreen(
     var adding by remember { mutableStateOf<HoldingEntryKind?>(null) }
     var editing by remember { mutableStateOf<TransactionEntity?>(null) }
     var editingEvent by remember { mutableStateOf<HoldingEvent?>(null) }
-    var confirmDeleteEntry by remember { mutableStateOf<TransactionEntity?>(null) }
-    var confirmDeleteEvent by remember { mutableStateOf<HoldingEvent?>(null) }
     var fabMenu by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var editingHolding by remember { mutableStateOf(false) }
@@ -1069,6 +1121,13 @@ fun HoldingScreen(
             val k = HoldingEntries.kindOf(it)
             k == HoldingEntryKind.BUY || k == HoldingEntryKind.SELL
         }.mapNotNull { it.fromAccountId ?: it.toAccountId }.toSet()
+        // What each buy and sale made by itself, worked out only when a row is to show any of it; in the currency
+        // of the rows, like the amounts beside it.
+        val figures by viewModel.ledgerFigures(v.type).collectAsStateWithLifecycle()
+        val returns = remember(v.rows, v.events, security.lastPrice, figures.isEmpty()) {
+            if (figures.isEmpty()) emptyMap()
+            else EntryReturns.of(v.rows, v.events, security.lastPrice, LocalDate.now())
+        }
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -1243,12 +1302,28 @@ fun HoldingScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     )
                 }
-                Text(
-                    "Ledger",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
-                HorizontalDivider()
+            }
+            // The heading stays on screen while the ledger scrolls under it, with the pick of what a row shows.
+            stickyHeader(key = "ledger") {
+                Column(modifier = Modifier.background(MaterialTheme.colorScheme.background)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Ledger",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        LedgerFiguresChip(
+                            type = v.type,
+                            picked = figures,
+                            onChange = { viewModel.setLedgerFigures(v.type, it) })
+                    }
+                    HorizontalDivider()
+                }
             }
             if (v.rows.isEmpty()) item {
                 Text(
@@ -1262,141 +1337,36 @@ fun HoldingScreen(
                 v.ledger.asReversed(),
                 key = { if (it is HoldingLine.Cash) "t:${it.row.id}" else "e:${(it as HoldingLine.Units).event.id}" },
             ) { line ->
-                if (line is HoldingLine.Units) {
-                    val e = line.event
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .combinedClickable(onClick = {}, onLongClick = { editingEvent = e })
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                e.kind.title + (e.ratio?.let { " $it" } ?: ""),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Text(
-                                "${e.date.format(SHORT_DATE)} · +${FdMath.plain(e.units ?: 0.0)} units",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            "+${FdMath.plain(e.units ?: 0.0)}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.tertiary,
-                        )
+                when (line) {
+                    is HoldingLine.Units -> LedgerUnitsRow(line.event) { editingEvent = line.event }
+                    is HoldingLine.Cash -> {
+                        val t = line.row
+                        LedgerCashRow(
+                            t = t,
+                            currency = v.security.currency,
+                            // Trades through more than one account name the account per row.
+                            accountName = (t.fromAccountId ?: t.toAccountId)
+                                ?.takeIf { tradeAccounts.size > 1 && HoldingEntries.kindOf(t) != HoldingEntryKind.DIVIDEND }
+                                ?.let { state.accountName(it) },
+                            figures = figures,
+                            result = returns[t.id],
+                        ) { editing = t }
                     }
-                    HorizontalDivider()
-                    return@items
                 }
-                val t = (line as HoldingLine.Cash).row
-                val kind = HoldingEntries.kindOf(t)
-                val detail = listOfNotNull(
-                    t.date.format(SHORT_DATE),
-                    when (kind) {
-                        HoldingEntryKind.BUY, HoldingEntryKind.SELL -> t.quantity?.let { q ->
-                            t.rate?.let { "${FdMath.plain(q)} @ %.2f".format(it) }
-                                ?: "${FdMath.plain(q)} units"
-                        }
-
-                        HoldingEntryKind.DIVIDEND -> listOfNotNull(
-                            t.exDate?.let { "ex ${it.format(SHORT_DATE)}" },
-                            t.rate?.takeIf { it > 0 }?.let { r ->
-                                t.quantity?.let { q ->
-                                    "${FdMath.plain(q)} × %.2f".format(r)
-                                } ?: "%.2f per unit".format(r)
-                            },
-                        ).joinToString(" · ").ifEmpty { null }
-
-                        HoldingEntryKind.BONUS, HoldingEntryKind.SPLIT, HoldingEntryKind.CHARGES, null -> null
-                    },
-                    (t.fromAccountId
-                        ?: t.toAccountId)?.takeIf { tradeAccounts.size > 1 && kind != HoldingEntryKind.DIVIDEND }
-                        ?.let { state.accountName(it) },
-                ).joinToString(" · ")
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .combinedClickable(onClick = {}, onLongClick = { editing = t })
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            HoldingEntries.stripExDate(t.particulars),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            detail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(
-                        MoneyFormat.amount(t.amount, v.security.currency),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = if (kind?.incoming == true) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                HorizontalDivider()
             }
         }
     }
 
-    val sheetKind = adding ?: editing?.let { HoldingEntries.kindOf(it) }
-    ?: editingEvent?.let { HoldingEntries.kindOf(it) }
-    if (v != null && sheetKind != null) HoldingEntrySheet(
+    LedgerEntryEditor(
+        state = state,
+        viewModel = viewModel,
         view = v,
-        accounts = state.cashAccounts,
-        defaultTradeAccount = state.defaultTradeAccount(v),
-        defaultDividendAccount = state.defaultDividendAccount(v),
-        usualCharge = HoldingEntries.usualCharge(state.views),
-        initialKind = sheetKind,
-        existing = editing,
-        existingEvent = editingEvent,
-        onSave = { kind, date, units, rate, amount, account, particulars, exDate, ratio ->
-            if (kind.isUnitsOnly) viewModel.saveEvent(v, kind, date, units, ratio, editingEvent)
-            else viewModel.saveEntry(
-                v,
-                kind,
-                date,
-                units,
-                rate,
-                amount,
-                account,
-                particulars,
-                exDate,
-                editing
-            )
-            adding = null; editing = null; editingEvent = null
-        },
-        onDelete = editing?.let { row -> { confirmDeleteEntry = row } }
-            ?: editingEvent?.let { ev -> { confirmDeleteEvent = ev } },
-        onDismiss = { adding = null; editing = null; editingEvent = null },
+        adding = adding,
+        editing = editing,
+        editingEvent = editingEvent,
+        snackbar = snackbar,
+        onClose = { adding = null; editing = null; editingEvent = null },
     )
-    confirmDeleteEntry?.let { row ->
-        ConfirmDeleteEntryDialog(
-            row,
-            onConfirm = {
-                viewModel.deleteEntry(row.id); editing = null; confirmDeleteEntry = null
-            },
-            onDismiss = { confirmDeleteEntry = null },
-        )
-    }
-    confirmDeleteEvent?.let { ev ->
-        ConfirmDeleteDialog(
-            title = "Delete this ${ev.kind.name.lowercase()}?",
-            text = "${ev.date.format(SHORT_DATE)}\nThe holding's units are recomputed without it.",
-            onConfirm = {
-                viewModel.deleteEvent(ev.id); editingEvent = null; confirmDeleteEvent = null
-            },
-            onDismiss = { confirmDeleteEvent = null },
-        )
-    }
     // A dividend from the awaiting list: the sheet opens filled in, with today's date and the gross amount to correct.
     recording?.let { p ->
         if (v != null) HoldingEntrySheet(
@@ -1464,14 +1434,6 @@ fun HoldingScreen(
             },
             dismissButton = { TextButton(onClick = { dismissing = null }) { Text("Cancel") } },
         )
-    }
-    // A row the sheet cannot describe (a transfer tagged with the holding) is left alone rather than edited blind.
-    LaunchedEffect(editing) {
-        val row = editing ?: return@LaunchedEffect
-        if (HoldingEntries.kindOf(row) == null) {
-            editing =
-                null; snackbar.showSnackbar("This row is not an entry the sheet can edit; it stays as it is.")
-        }
     }
     if (editingHolding && v != null) HoldingSheet(
         existing = v.listed,

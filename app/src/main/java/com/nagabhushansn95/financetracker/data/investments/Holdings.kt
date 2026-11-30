@@ -62,9 +62,40 @@ data class Position(
     }
 }
 
+/**
+ * What [Holdings.position] matched on the way to a position, for [EntryReturns]: the pieces each sale took, and the
+ * units still held, both by the purchase row they go back to.
+ */
+class LotTrace {
+    /** [units] that the sale [saleId] took from a lot of [lotDate], with their cost and their share of the proceeds. */
+    class Taken(
+        val saleId: Long,
+        val saleDate: LocalDate,
+        val origin: Long?,
+        val lotDate: LocalDate,
+        val units: Double,
+        val cost: Double,
+        val proceeds: Double,
+    )
+
+    val taken = ArrayList<Taken>()
+
+    /** Units still held, by the purchase row they go back to (null: bonus units nothing earned). */
+    val open = HashMap<Long?, Double>()
+}
+
 object Holdings {
-    /** Units bought together, the cost still attached to them, and the cash account they were bought through. */
-    private class Lot(var units: Double, var cost: Double, val account: Long?, val date: LocalDate)
+    /**
+     * Units bought together, the cost still attached to them, the cash account they were bought through, and the
+     * purchase row they go back to ([origin]: the row itself, or for bonus units the row whose units earned them).
+     */
+    private class Lot(
+        var units: Double,
+        var cost: Double,
+        val account: Long?,
+        val date: LocalDate,
+        val origin: Long?,
+    )
 
     /** Prefix the bonus-or-split dialog writes for a split (see InstrumentDetailScreen). */
     const val SPLIT_PREFIX = "Stock Split"
@@ -112,6 +143,7 @@ object Holdings {
         unitBased: Boolean = true,
         events: List<HoldingEvent> = emptyList(),
         amountOf: (TransactionEntity) -> Double = { it.amount },
+        trace: LotTrace? = null,
     ): Position {
         var units = 0.0
         var cost = 0.0
@@ -146,13 +178,14 @@ object Holdings {
                     val factor = (units + q) / units
                     lots.forEach { it.units *= factor }
                 } else {
-                    // Bonus units land in each account in proportion to what it holds.
+                    // Bonus units land in each account in proportion to what it holds, and within an account they
+                    // stay apart by the purchase that earned them (all at no cost, so the totals do not care).
                     val held = lots.sumOf { it.units }
-                    val byAccount =
-                        lots.groupBy { it.account }.mapValues { (_, l) -> l.sumOf { it.units } }
-                    if (held > Position.UNIT_EPSILON) byAccount.forEach { (account, u) ->
-                        lots.addLast(Lot(q * u / held, 0.0, account, e.date))
-                    } else lots.addLast(Lot(q, 0.0, null, e.date))
+                    val byOwner = lots.groupBy { it.account to it.origin }
+                        .mapValues { (_, l) -> l.sumOf { it.units } }
+                    if (held > Position.UNIT_EPSILON) byOwner.forEach { (owner, u) ->
+                        lots.addLast(Lot(q * u / held, 0.0, owner.first, e.date, owner.second))
+                    } else lots.addLast(Lot(q, 0.0, null, e.date, null))
                 }
                 units += q
                 continue
@@ -172,7 +205,8 @@ object Holdings {
                                 q,
                                 amount,
                                 t.fromAccountId,
-                                t.date
+                                t.date,
+                                t.id
                             )
                         )
                     }
@@ -196,6 +230,17 @@ object Holdings {
                             val take = minOf(lot.units, need)
                             val share = lot.cost * take / lot.units
                             costOut += share
+                            trace?.taken?.add(
+                                LotTrace.Taken(
+                                    saleId = t.id,
+                                    saleDate = t.date,
+                                    origin = lot.origin,
+                                    lotDate = lot.date,
+                                    units = take,
+                                    cost = share,
+                                    proceeds = amount * take / q,
+                                )
+                            )
                             lot.units -= take
                             lot.cost -= share
                             need -= take
@@ -230,6 +275,11 @@ object Holdings {
         }
         if (abs(units) < Position.UNIT_EPSILON) units = 0.0
         if (abs(cost) < 0.005) cost = 0.0
+        trace?.let { tr ->
+            lots.forEach {
+                tr.open[it.origin] = (tr.open[it.origin] ?: 0.0) + it.units
+            }
+        }
         return Position(
             instrumentId = instrumentId,
             units = units,

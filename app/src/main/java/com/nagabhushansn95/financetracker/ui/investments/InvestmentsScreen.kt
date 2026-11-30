@@ -44,6 +44,7 @@ object InvestmentRoutes {
     const val STOCKS = "investments/stocks"
     const val FUNDS = "investments/funds"
     const val HOLDING = "investments/holding/{id}"
+    const val COMBINED = "investments/combined/{type}"
     const val PROVIDENT_FUNDS = "investments/pf"
     const val TARGETS = "investments/targets"
     const val FIXED_DEPOSITS = "investments/fd"
@@ -57,6 +58,9 @@ object InvestmentRoutes {
     const val OTHER = "investments/others/{id}"
     fun fixedDeposit(id: Long) = "investments/fd/$id"
     fun holding(id: Long) = "investments/holding/$id"
+
+    /** The combined ledger of the stocks or of the funds last picked for it. */
+    fun combined(type: InstrumentType) = "investments/combined/${type.name}"
     fun other(id: Long) = "investments/others/$id"
     fun policy(id: Long) = "investments/insurance/$id"
     fun insuranceType(type: com.nagabhushansn95.financetracker.data.db.entity.InsuranceType) =

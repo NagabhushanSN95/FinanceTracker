@@ -64,6 +64,19 @@ private val SECTIONS = listOf(
         A † marks a 50 DMA score ranked against less than five years, because the fund or stock is younger; a — means there is no score. Tap either to see why.
         Funds whose NAV only climbs (arbitrage, liquid, debt) read near 100 on the two rankings; that is expected.
     """,
+    "What each buy and sale made" to """
+        On a fund's or a stock's own screen, Show (beside the Ledger heading) puts up to two figures under a row's amount for funds, one for stocks: P/L, P/L % and XIRR, the yearly rate that makes that profit. The pick holds for every fund, or every stock.
+        A purchase counts what its units fetched where they have been sold, plus what the rest are worth today, against what was paid. Bonus shares count with the purchase that earned them.
+        A sale counts its amount against the cost of the units it sold, oldest first; these are the figures Realised adds up.
+        So the profit of units bought and later sold shows on both rows, and the rows do not add up to the totals above them. Dividends and charges are not shared out among the purchases.
+        The figures are in the currency of the row. XIRR on a purchase of a few days ago swings widely; a — means the figure cannot be told (no price yet, bought and sold on one day, or a rate beyond 1000%).
+    """,
+    "Combined ledger" to """
+        Combined ledger… in the menu of the Mutual funds list, or of the Stocks & ETFs list, reads the ledgers of several holdings as one. Tick two or more; a header's box ticks everything under it, and Sold out and Family open as groups of their own.
+        The card adds the picked holdings up, and its XIRR is that of all their cash flows together. Under it every entry of theirs is in one order: an entry keeps its place by the sort alone, whether or not its units, or its whole holding, have since been sold.
+        The chips sort by date, amount, name or a figure on show, narrow the entries to purchases, sales, dividends or the rest, and pick the figures under the amount (the same pick as on a holding's own ledger). With one kind on show, the line under the chips adds the amounts up.
+        Each entry's figures are its own holding's; nothing is matched across holdings. Press and hold an entry to change or delete it; new entries are recorded on the holding's own screen. The pencil changes the pick, which is kept along with the sort and the filter.
+    """,
     "Disclaimer" to """
         The app does not connect to any bank or broker; prices come from Yahoo Finance, AMFI and mfapi.in, which are told only the symbol or scheme code. Your data is yours; anyone with access to the phone can see it, so protect the phone.
         The developer is not responsible for losses arising from use of the app or from lost data.

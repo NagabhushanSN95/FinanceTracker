@@ -382,4 +382,16 @@ linkcolor = black
         \item While prices are being updated the investment screens are summed up for the latest state only, so they no longer trail behind the update.
     \end{itemize}
 
+
+    \section{v5.3.0 (150)}\label{sec:150}
+    \begin{itemize}
+        \item A fund's or a stock's ledger can show what each buy and each sale made by itself, under the row's amount: P/L, P/L \% and XIRR (marked p.a.), green for a gain and red for a loss. A purchase counts what its units fetched where they have been sold and what the rest are worth today, against what was paid; a sale counts its amount against the cost of the lots it took, first in first out, the figure the realised total is made of. So the profit of units bought and since sold shows on both rows, and the rows do not add up to the totals.
+        \item Bonus units count with the purchase whose units earned them, so a purchase made before a bonus does not read as a loss. The realised total and the matching of sales to lots are as before. Dividends and charges belong to no purchase; their rows show the amount alone.
+        \item The figures are in the currency of the row, so a US stock's leave the rupee's movement out. A dash stands where a figure cannot be told: no price yet, a buy and a sale on one day, or a yearly rate beyond 1000\%, which a purchase of a few days ago can reach.
+        \item The Ledger heading stays at the top while the rows scroll, with a Show chip that picks the figures: up to two for funds, one for stocks. The pick is kept once for all funds and once for all stocks.
+        \item Combined ledger, in the menu of the Mutual funds list and of the Stocks \& ETFs list: the ledgers of two or more funds, or of two or more stocks, read as one. The picker lists what is held under its categories, then Sold out and Family as groups of their own with the categories inside them; a header's box ticks everything under it.
+        \item The combined screen has a card with the picked holdings added up (the XIRR is of all their cash flows together) and every entry of theirs in one order. An entry keeps its place by the sort alone, whether or not its units or its whole holding have since been sold. The rows are a holding's own rows with the same figures under the amount, each from its own holding: nothing is matched across holdings. Bonus and split rows name their stock.
+        \item Its chips stay at the top: the sort (date, amount, name, or a figure on show; entries without the figure go last), a filter by kind of entry (purchases, sales, dividends, the rest), and Show. With one kind on show, a line gives the count and the total. The pick, the sort and the filter are kept, once for funds and once for stocks. Press and hold changes or deletes an entry; new entries are recorded on the holding's own screen. Plan in \texttt{Ledgers-v5.3.0-Plan.md}.
+    \end{itemize}
+
 \end{document}

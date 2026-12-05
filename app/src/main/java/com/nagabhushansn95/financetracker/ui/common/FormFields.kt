@@ -26,7 +26,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nagabhushansn95.financetracker.data.db.entity.Account
@@ -110,19 +113,37 @@ fun PickDateDialog(initial: LocalDate, onDismiss: () -> Unit, onPick: (LocalDate
     ) { DatePicker(state = state, dateFormatter = pickerFormatter()) }
 }
 
+/**
+ * [imeAction] is the keypad's action key: [ImeAction.Next] moves to the field after this one, [ImeAction.Done]
+ * closes the keypad. Left alone, a single-line field gets Done.
+ *
+ * The cursor sits at the end of a value the field did not get from typing (a row being edited, an amount worked
+ * out from the other fields), so arriving with Next and typing adds to the number instead of going in front of it.
+ */
 @Composable
 fun NumberField(
     value: String,
     label: String,
     onChange: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    imeAction: ImeAction = ImeAction.Default,
+    supportingText: String? = null,
 ) {
+    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    val shown = if (field.text == value) field else TextFieldValue(value, TextRange(value.length))
     OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
+        value = shown,
+        onValueChange = {
+            field = it
+            if (it.text != value) onChange(it.text)
+        },
         label = { Text(label) },
+        supportingText = supportingText?.let { { Text(it) } },
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Decimal,
+            imeAction = imeAction
+        ),
         modifier = modifier,
     )
 }

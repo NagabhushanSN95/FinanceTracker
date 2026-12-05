@@ -65,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
@@ -106,8 +107,6 @@ import com.nagabhushansn95.financetracker.data.prices.PriceUpdates
 import com.nagabhushansn95.financetracker.data.repository.HoldingsRepository
 import com.nagabhushansn95.financetracker.ui.common.AccountField
 import com.nagabhushansn95.financetracker.ui.common.BackAndMenu
-import com.nagabhushansn95.financetracker.ui.common.ConfirmDeleteDialog
-import com.nagabhushansn95.financetracker.ui.common.ConfirmDeleteEntryDialog
 import com.nagabhushansn95.financetracker.ui.common.DatabaseFilePickers
 import com.nagabhushansn95.financetracker.ui.common.DateField
 import com.nagabhushansn95.financetracker.ui.common.FormSheet
@@ -1871,17 +1870,20 @@ fun HoldingEntrySheet(
         when {
             kind.hasUnits -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // The keypad's action key: Next from units to the rate to the amount, Done there.
                     NumberField(
                         units,
                         "Units",
                         { units = it; unitsTyped = true },
-                        Modifier.weight(1f)
+                        Modifier.weight(1f),
+                        imeAction = ImeAction.Next,
                     )
                     NumberField(
                         rate,
                         if (type == InstrumentType.MUTUAL_FUND) "NAV" else "Rate",
                         { rate = it },
-                        Modifier.weight(1f)
+                        Modifier.weight(1f),
+                        imeAction = ImeAction.Next,
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1890,7 +1892,8 @@ fun HoldingEntrySheet(
                         amountShown,
                         "Amount",
                         { amount = it; amountTyped = true },
-                        Modifier.weight(1f)
+                        Modifier.weight(1f),
+                        imeAction = ImeAction.Done,
                     )
                 }
                 AccountField(
@@ -1918,15 +1921,23 @@ fun HoldingEntrySheet(
                         unitsShown,
                         "Units",
                         { units = it; unitsTyped = true },
-                        Modifier.weight(1f)
+                        Modifier.weight(1f),
+                        imeAction = ImeAction.Next,
                     )
-                    NumberField(rate, "Per unit", { rate = it }, Modifier.weight(1f))
+                    NumberField(
+                        rate,
+                        "Per unit",
+                        { rate = it },
+                        Modifier.weight(1f),
+                        imeAction = ImeAction.Next,
+                    )
                 }
                 NumberField(
                     amountShown,
                     "Amount credited",
                     { amount = it; amountTyped = true },
-                    Modifier.fillMaxWidth()
+                    Modifier.fillMaxWidth(),
+                    imeAction = ImeAction.Done,
                 )
                 // The gross (the statement's from the awaiting list, else units × per unit) against what the bank credited.
                 val gross = if (prefill != null && existing == null) prefill.amount
@@ -1957,13 +1968,15 @@ fun HoldingEntrySheet(
                         a,
                         if (kind == HoldingEntryKind.SPLIT) "Old" else "Bonus",
                         { a = it },
-                        Modifier.weight(1f)
+                        Modifier.weight(1f),
+                        imeAction = ImeAction.Next,
                     )
                     NumberField(
                         b,
                         if (kind == HoldingEntryKind.SPLIT) "New" else "For every",
                         { b = it },
-                        Modifier.weight(1f)
+                        Modifier.weight(1f),
+                        imeAction = ImeAction.Done,
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

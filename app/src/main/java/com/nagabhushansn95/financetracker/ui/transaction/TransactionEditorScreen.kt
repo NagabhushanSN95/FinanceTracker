@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -48,15 +49,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nagabhushansn95.financetracker.data.db.entity.CategoryScope
 import com.nagabhushansn95.financetracker.data.db.entity.TransactionKind
 import com.nagabhushansn95.financetracker.ui.bills.ValidityPeriodDialog
+import com.nagabhushansn95.financetracker.ui.common.NumberField
 import com.nagabhushansn95.financetracker.ui.common.PICKER_LOCALE
 import com.nagabhushansn95.financetracker.ui.common.pickerFormatter
 import com.nagabhushansn95.financetracker.ui.theme.appTopBarColors
@@ -233,11 +239,14 @@ fun TransactionEditorScreen(
             }
 
             // 4.x order: particulars, accounts, category, rate, quantity, amount, then the date.
+            // The keypad's Next on the particulars goes past the account and category rows to the rate.
+            val rateFocus = remember { FocusRequester() }
             ParticularsField(
                 value = form.particulars,
                 suggestions = data.templates.filter { it.kind == form.kind },
                 onChange = viewModel::setParticulars,
                 onPickTemplate = viewModel::applyTemplate,
+                onNext = { rateFocus.requestFocus() },
             )
 
             if (form.showsFrom) FieldRow(
@@ -257,44 +266,44 @@ fun TransactionEditorScreen(
                 onClick = { sheet = Sheet.CATEGORY },
             )
             // Rate, quantity and amount stay as typed; whatever is left empty is filled in on save, as Finance Manager
-            // did (see EditorForm.resolvedMoney).
+            // did (see EditorForm.resolvedMoney). The keypad's action key is Next from one figure to the one after it,
+            // as in 4.x, and Done on the last.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = form.rate,
-                    onValueChange = viewModel::setRate,
-                    label = { Text("Rate") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
+                NumberField(
+                    form.rate,
+                    "Rate",
+                    viewModel::setRate,
+                    Modifier
+                        .weight(1f)
+                        .focusRequester(rateFocus),
+                    imeAction = ImeAction.Next,
                 )
-                OutlinedTextField(
-                    value = form.quantity,
-                    onValueChange = viewModel::setQuantity,
-                    label = { Text("Quantity") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
+                NumberField(
+                    form.quantity,
+                    "Quantity",
+                    viewModel::setQuantity,
+                    Modifier.weight(1f),
+                    imeAction = ImeAction.Next,
                 )
             }
             val (fromCurrency, toCurrency) = form.currencies(data.accountsById)
             val crossing = form.crossesCurrencies(data.accountsById)
-            OutlinedTextField(
-                value = form.amount,
-                onValueChange = viewModel::setAmount,
-                label = { Text(if (crossing) "Amount leaving ($fromCurrency)" else "Amount") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
+            val foreign = form.intoForeign(data.accountsById)
+            NumberField(
+                form.amount,
+                if (crossing) "Amount leaving ($fromCurrency)" else "Amount",
+                viewModel::setAmount,
+                Modifier.fillMaxWidth(),
+                imeAction = if (crossing || foreign) ImeAction.Next else ImeAction.Done,
             )
             // A load of a forex card or a foreign demat account: the two sides are in different currencies.
             if (crossing) {
-                OutlinedTextField(
-                    value = form.toAmount,
-                    onValueChange = viewModel::setToAmount,
-                    label = { Text("Amount arriving ($toCurrency)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
+                NumberField(
+                    form.toAmount,
+                    "Amount arriving ($toCurrency)",
+                    viewModel::setToAmount,
+                    Modifier.fillMaxWidth(),
+                    imeAction = if (foreign) ImeAction.Next else ImeAction.Done,
                 )
                 val a = form.amountValue
                 val b = form.toAmountValue
@@ -308,14 +317,13 @@ fun TransactionEditorScreen(
             }
             // Money credited into a foreign account with no load behind it (cash back, money paid back): the rate it
             // counts at in statistics, optional.
-            if (form.intoForeign(data.accountsById)) OutlinedTextField(
-                value = form.fxRate,
-                onValueChange = viewModel::setFxRate,
-                label = { Text("Rupees per $toCurrency (optional)") },
-                supportingText = { Text("For statistics; left empty, the account's average cost applies.") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
+            if (foreign) NumberField(
+                form.fxRate,
+                "Rupees per $toCurrency (optional)",
+                viewModel::setFxRate,
+                Modifier.fillMaxWidth(),
+                imeAction = ImeAction.Done,
+                supportingText = "For statistics; left empty, the account's average cost applies.",
             )
 
             FieldRow(
@@ -476,15 +484,27 @@ private fun ParticularsField(
     suggestions: List<com.nagabhushansn95.financetracker.data.db.entity.Template>,
     onChange: (String) -> Unit,
     onPickTemplate: (com.nagabhushansn95.financetracker.data.db.entity.Template) -> Unit,
+    onNext: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    // The cursor goes to the end of text the field did not get from typing (a picked template, a row being edited),
+    // so what is typed next continues it; see NumberField.
+    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    val shown = if (field.text == value) field else TextFieldValue(value, TextRange(value.length))
     Column {
         OutlinedTextField(
-            value = value,
-            onValueChange = onChange,
+            value = shown,
+            onValueChange = {
+                field = it
+                if (it.text != value) onChange(it.text)
+            },
             label = { Text("Particulars") },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Words,
+                imeAction = ImeAction.Next,
+            ),
+            keyboardActions = KeyboardActions(onNext = { onNext() }),
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { focused = it.isFocused },

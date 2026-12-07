@@ -291,7 +291,7 @@ object HoldingEntries {
             val held =
                 view.position.units + (existing?.takeIf { it.kind == TransactionKind.REDEEM }?.quantity
                     ?: 0.0)
-            if (units!! > held + Position.UNIT_EPSILON) return "Only ${FdMath.plain(held)} units are held"
+            if (units!! > held + Position.UNIT_EPSILON) return "Only ${FdMath.units(held)} units are held"
         }
         if (kind == HoldingEntryKind.SPLIT && abs(view.position.units) < Position.UNIT_EPSILON && existing == null) return "Nothing is held to split"
         return null

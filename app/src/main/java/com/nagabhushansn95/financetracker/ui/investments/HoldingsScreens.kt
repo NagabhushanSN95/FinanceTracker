@@ -894,8 +894,8 @@ fun HoldingsListScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
-                        "ex ${p.exDate.format(SHORT_DATE)} · ${FdMath.plain(p.quantity)} × ${
-                            FdMath.plain(
+                        "ex ${p.exDate.format(SHORT_DATE)} · ${FdMath.units(p.quantity)} × ${
+                            FdMath.units(
                                 p.perShare
                             )
                         }",
@@ -1160,7 +1160,7 @@ fun HoldingScreen(
                             style = MaterialTheme.typography.headlineSmall
                         )
                         Row {
-                            StatCell("Units", FdMath.plain(native.units))
+                            StatCell("Units", FdMath.units(native.units))
                             StatCell(
                                 "Avg cost",
                                 native.averageCost?.let { perUnit(it) } ?: "—")
@@ -1226,7 +1226,7 @@ fun HoldingScreen(
                         if (position.unitsByAccount.size > 1) Text(
                             position.unitsByAccount.entries.sortedByDescending { it.value }
                                 .joinToString(" · ") { (account, units) ->
-                                    "${FdMath.plain(units)} in ${
+                                    "${FdMath.units(units)} in ${
                                         state.accountName(
                                             account
                                         )
@@ -1234,6 +1234,13 @@ fun HoldingScreen(
                                 },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (position.taxDeducted > 0.005) Text(
+                            "${if (v.type == InstrumentType.STOCK) "Dividends" else "Income"} before TDS of ${
+                                MoneyFormat.amount(position.taxDeducted)
+                            }; ${MoneyFormat.amount(position.incomeCredited)} credited",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             "Total put in ${MoneyFormat.amount(position.totalInvested)}, taken out ${
@@ -1276,8 +1283,8 @@ fun HoldingScreen(
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                                 Text(
-                                    "ex ${p.exDate.format(SHORT_DATE)} · ${FdMath.plain(p.quantity)} × ${
-                                        FdMath.plain(
+                                    "ex ${p.exDate.format(SHORT_DATE)} · ${FdMath.units(p.quantity)} × ${
+                                        FdMath.units(
                                             p.perShare
                                         )
                                     }",
@@ -1773,12 +1780,12 @@ fun HoldingEntrySheet(
     }
     var units by remember {
         mutableStateOf(
-            existingEvent?.units?.let(FdMath::plain) ?: seed?.quantity?.let(FdMath::plain) ?: ""
+            existingEvent?.units?.let(FdMath::units) ?: seed?.quantity?.let(FdMath::units) ?: ""
         )
     }
     var unitsTyped by remember { mutableStateOf(seed?.quantity != null || existingEvent != null) }
-    var rate by remember { mutableStateOf(seed?.rate?.let(FdMath::plain) ?: "") }
-    var amount by remember { mutableStateOf(seed?.amount?.let(FdMath::plain) ?: "") }
+    var rate by remember { mutableStateOf(seed?.rate?.let(FdMath::units) ?: "") }
+    var amount by remember { mutableStateOf(seed?.amount?.let(FdMath::units) ?: "") }
     var amountTyped by remember { mutableStateOf(seed != null) }
     var exDate by remember { mutableStateOf(seed?.exDate) }
     var particulars by remember {
@@ -1800,7 +1807,7 @@ fun HoldingEntrySheet(
         unitsTyped || kind != HoldingEntryKind.DIVIDEND -> units
         else -> (exDate ?: date)?.let { d ->
             Holdings.position(view.instrument.id, view.rows.filter { it.date <= d }).units
-        }?.takeIf { it > 0 }?.let(FdMath::plain) ?: ""
+        }?.takeIf { it > 0 }?.let(FdMath::units) ?: ""
     }
     val unitsValue = unitsShown.trim().toDoubleOrNull()
     val rateValue = rate.trim().toDoubleOrNull()
@@ -1808,8 +1815,8 @@ fun HoldingEntrySheet(
     // rate is optional and gives the unit count when present.
     val amountShown = when {
         amountTyped -> amount
-        kind.hasUnits && unitsValue != null && rateValue != null -> FdMath.plain(unitsValue * rateValue)
-        kind == HoldingEntryKind.CHARGES && existing == null -> usualCharge?.let(FdMath::plain)
+        kind.hasUnits && unitsValue != null && rateValue != null -> FdMath.units(unitsValue * rateValue)
+        kind == HoldingEntryKind.CHARGES && existing == null -> usualCharge?.let(FdMath::units)
             ?: ""
 
         else -> amount
@@ -2019,29 +2026,29 @@ fun HoldingEntrySheet(
         )
         Text(
             when (kind) {
-                HoldingEntryKind.BUY -> "Held ${FdMath.plain(heldNow)} units. The amount follows units × ${if (type == InstrumentType.MUTUAL_FUND) "NAV" else "rate"} unless typed (brokerage, stamp duty)."
+                HoldingEntryKind.BUY -> "Held ${FdMath.units(heldNow)} units. The amount follows units × ${if (type == InstrumentType.MUTUAL_FUND) "NAV" else "rate"} unless typed (brokerage, stamp duty)."
                 HoldingEntryKind.SELL -> sellPreview?.let {
-                    "Held ${FdMath.plain(heldNow)} units. Realises ${MoneyFormat.amount(it)} against the oldest lots" +
+                    "Held ${FdMath.units(heldNow)} units. Realises ${MoneyFormat.amount(it)} against the oldest lots" +
                             (accountId?.let { id -> " bought through ${accounts.firstOrNull { it.id == id }?.name ?: "this account"}" }
                                 ?: "") + "."
                 }
-                    ?: "Held ${FdMath.plain(heldNow)} units. The oldest lots go first (FIFO), as in Zerodha's P&L and the tax rules."
+                    ?: "Held ${FdMath.units(heldNow)} units. The oldest lots go first (FIFO), as in Zerodha's P&L and the tax rules."
 
                 HoldingEntryKind.DIVIDEND -> "Counts as income on this holding, not as a sale. Units and per-unit rate are the gross; the amount is what the bank credited (TDS is the difference)."
-                HoldingEntryKind.BONUS -> "Held ${FdMath.plain(held)} units on the record date" + (ratioUnits?.let {
+                HoldingEntryKind.BONUS -> "Held ${FdMath.units(held)} units on the record date" + (ratioUnits?.let {
                     " → +${
-                        FdMath.plain(
+                        FdMath.units(
                             it
                         )
                     } at no cost; the average cost falls, the invested amount stays."
                 } ?: ".")
 
-                HoldingEntryKind.SPLIT -> "Held ${FdMath.plain(held)} units on the record date" + (ratioUnits?.let {
+                HoldingEntryKind.SPLIT -> "Held ${FdMath.units(held)} units on the record date" + (ratioUnits?.let {
                     " → +${
-                        FdMath.plain(
+                        FdMath.units(
                             it
                         )
-                    }; the same cost now covers ${FdMath.plain(held + it)} units."
+                    }; the same cost now covers ${FdMath.units(held + it)} units."
                 } ?: ".")
 
                 HoldingEntryKind.CHARGES -> "An expense under ${HoldingEntries.CHARGES_CATEGORY}, counted against this holding's realised result."

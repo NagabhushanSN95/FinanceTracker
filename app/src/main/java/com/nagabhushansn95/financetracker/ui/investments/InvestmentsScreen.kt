@@ -67,6 +67,14 @@ object InvestmentRoutes {
         "investments/insurance/type/${type.name}"
     fun pfAccount(id: Long) = "investments/pf/$id"
 
+    /** The screen of one instrument. */
+    fun instrument(type: InstrumentType, id: Long) = when (type) {
+        InstrumentType.STOCK, InstrumentType.MUTUAL_FUND -> holding(id)
+        InstrumentType.FIXED_DEPOSIT -> fixedDeposit(id)
+        InstrumentType.INSURANCE, InstrumentType.VEHICLE -> policy(id)
+        InstrumentType.OTHER -> other(id)
+    }
+
     /** The list screen for a type. */
     fun type(type: InstrumentType) = when (type) {
         InstrumentType.STOCK -> STOCKS
@@ -97,6 +105,13 @@ fun InvestmentsScreen(onNavigate: (String) -> Unit, viewModel: InvestmentsViewMo
     val columns = view.columns(custom)
     var expanded by rememberSaveable { mutableStateOf(setOf<String>()) }
     val prices by viewModel.prices.collectAsStateWithLifecycle()
+    // A tap on an instrument or a provident-fund account in the tables opens its own screen.
+    val open: (com.nagabhushansn95.financetracker.data.investments.SummaryLine) -> Unit = { line ->
+        val type = line.instrumentType
+        val id = line.instrumentId
+        if (line.accountId != null) onNavigate(InvestmentRoutes.pfAccount(line.accountId))
+        else if (type != null && id != null) onNavigate(InvestmentRoutes.instrument(type, id))
+    }
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -140,6 +155,8 @@ fun InvestmentsScreen(onNavigate: (String) -> Unit, viewModel: InvestmentsViewMo
                         onToggle = { key ->
                             expanded = if (key in expanded) expanded - key else expanded + key
                         },
+                        panel = "category",
+                        onOpen = open,
                         footer = summary.total,
                     )
                     if (Metric.TARGET in columns) Text(
@@ -168,6 +185,8 @@ fun InvestmentsScreen(onNavigate: (String) -> Unit, viewModel: InvestmentsViewMo
                         onToggle = { key ->
                             expanded = if (key in expanded) expanded - key else expanded + key
                         },
+                        panel = "risk",
+                        onOpen = open,
                         footer = summary.total,
                     )
                 }
@@ -193,6 +212,8 @@ fun InvestmentsScreen(onNavigate: (String) -> Unit, viewModel: InvestmentsViewMo
                         onToggle = { key ->
                             expanded = if (key in expanded) expanded - key else expanded + key
                         },
+                        panel = "group",
+                        onOpen = open,
                     )
                     Text(
                         "Groups overlap by design; each is set up under Manage › Summary groups. Targets are the members' targets added up.",

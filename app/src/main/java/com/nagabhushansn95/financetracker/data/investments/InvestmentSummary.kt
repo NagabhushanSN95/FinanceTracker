@@ -81,7 +81,22 @@ data class SummaryLine(
     val cashFlows: List<CashFlow> = emptyList(),
     /** Set on provident-fund lines: the account behind the line. */
     val accountId: Long? = null,
+    /** Set on a line that is one instrument (a fund, a stock, a deposit, a policy): what a tap on it opens. */
+    val instrumentId: Long? = null,
+    val instrumentType: InstrumentType? = null,
+    /** The roll-up of what is no longer held under a line: "Closed (5)". It opens to those instruments. */
+    val closed: Boolean = false,
+    /**
+     * What the line is made of, for the summary tables: sub-categories, then the instruments still held, with one
+     * closed line for the rest. Worked out when the line is opened, never for the summary itself; null where
+     * [children] say it all (the provident funds' accounts) or there is nothing under the line.
+     */
+    val breakdown: (() -> List<SummaryLine>)? = null,
 ) {
+    /** The lines the summary tables show under this one. */
+    val parts: List<SummaryLine> by lazy { breakdown?.invoke() ?: children }
+    val expandable: Boolean get() = breakdown != null || children.isNotEmpty()
+
     val held get() = current - invested
     val total get() = held + realised
     fun shareOf(total: Double) = if (total > 0) current / total else 0.0
@@ -118,6 +133,14 @@ data class InvestmentSummary(
 
     fun currentShare(line: SummaryLine) = line.shareOf(total.current)
 }
+
+/** A sub-category's share of a line being broken down; [category] is null for the holdings with none ("Unassigned"). */
+private class SubCategory(
+    val category: InvestmentCategory?,
+    val rows: List<HoldingRow>,
+    /** Whether [rows] are all the sub-category holds, so the summary's own line (and its targets) stands for it. */
+    val whole: Boolean,
+)
 
 object InvestmentSummaryBuilder {
 
@@ -540,6 +563,175 @@ object InvestmentSummaryBuilder {
             return if (any) Triple(goalSum, wealthSum, tolerance) else Triple(null, null, null)
         }
 
+        // What the summary tables show under a line: sub-categories, then the instruments still held, largest first,
+        // and one "Closed (n)" line for whatever is not held any more, so the lines add up to the one above them.
+        val topLines = finalCategories.filter { it.id != null }.associateBy { it.id }
+        val childLines =
+            finalCategories.flatMap { it.children }.filter { it.id != null }.associateBy { it.id }
+        val kidsOf = categories.filter { it.parentId != null }.groupBy { it.parentId }
+        val countedByTop = counted.groupBy { topOf(it)?.id }
+        val countedByChild = counted.groupBy { childOf(it)?.id }
+        fun isHeld(h: HoldingRow) = h.held || kotlin.math.abs(h.position.costHeld) > 0.005 ||
+                kotlin.math.abs(h.currentValue) > 0.005
+
+        // A share to reach; a target of zero asks for nothing.
+        fun hasTarget(c: InvestmentCategory) =
+            (c.targetGoalPct ?: 0.0) > 0 || (c.targetWealthPct ?: 0.0) > 0
+
+        fun holdingLine(h: HoldingRow) = SummaryLine(
+            id = null,
+            name = h.shownName,
+            invested = h.position.costHeld,
+            current = h.currentValue,
+            realised = h.position.realised + if (h.isDeposit) h.position.income else 0.0,
+            income = if (h.isDeposit) 0.0 else h.position.income,
+            xirr = h.xirr,
+            riskLevel = riskOf(h)?.let { riskName[it] },
+            cashFlows = h.position.cashFlows,
+            instrumentId = h.instrument.id,
+            instrumentType = h.instrument.instrumentType,
+        )
+
+        // What is no longer held, as one line; it opens to the instruments themselves, the last one closed first.
+        fun closedLine(rows: List<HoldingRow>): SummaryLine? =
+            if (rows.isEmpty()) null
+            else lineFor(null, "Closed (${rows.size})", rows, null).copy(
+                closed = true,
+                breakdown = {
+                    rows.sortedWith(
+                        compareByDescending<HoldingRow> { it.position.lastDate ?: LocalDate.MIN }
+                            .thenBy { it.shownName.lowercase() }
+                    ).map(::holdingLine)
+                },
+            )
+
+        fun instrumentLines(rows: List<HoldingRow>): List<SummaryLine> {
+            val (held, gone) = rows.partition(::isHeld)
+            return held.sortedWith(
+                compareByDescending<HoldingRow> { it.currentValue }.thenBy { it.shownName.lowercase() }
+            ).map(::holdingLine) + listOfNotNull(closedLine(gone))
+        }
+
+        // A category's line over [rows]: the summary's own line, targets and all, when they are all it holds.
+        fun categoryLine(
+            c: InvestmentCategory,
+            rows: List<HoldingRow>,
+            whole: Boolean
+        ): SummaryLine {
+            val known =
+                if (!whole) null else if (c.parentId == null) topLines[c.id] else childLines[c.id]
+            return (known ?: lineFor(c.id, c.name, rows, null)
+                .copy(riskLevel = c.riskLevelId?.let { riskName[it] })).copy(children = emptyList())
+        }
+
+        // The sub-categories of [top] that still hold something of [rows], and the rest of [rows]. A sub-category
+        // with a target of its own stays listed with nothing held, for its drift; one with no holdings at all only
+        // where [emptyTargets] says so (By category).
+        fun split(
+            top: InvestmentCategory,
+            rows: List<HoldingRow>,
+            emptyTargets: Boolean
+        ): Pair<List<SubCategory>, List<HoldingRow>> {
+            val subs = ArrayList<SubCategory>()
+            val gone = ArrayList<HoldingRow>()
+            for (kid in kidsOf[top.id].orEmpty()) {
+                val own = rows.filter { childOf(it)?.id == kid.id }
+                val whole = own.size == countedByChild[kid.id].orEmpty().size
+                val keptForTarget = whole && hasTarget(kid) && (emptyTargets || own.isNotEmpty())
+                if (own.any(::isHeld) || keptForTarget) subs += SubCategory(
+                    kid,
+                    own,
+                    whole
+                ) else gone += own
+            }
+            val loose = rows.filter { childOf(it) == null }
+            if (loose.any(::isHeld)) subs += SubCategory(null, loose, false) else gone += loose
+            return subs to gone
+        }
+
+        fun subLine(top: InvestmentCategory, sub: SubCategory, prefixed: Boolean): SummaryLine {
+            val base = if (sub.category == null) lineFor(null, "Unassigned", sub.rows, null)
+            else categoryLine(sub.category, sub.rows, sub.whole)
+            return base.copy(
+                name = if (prefixed) "${top.name} › ${base.name}" else base.name,
+                breakdown = if (sub.rows.isEmpty()) null else ({ instrumentLines(sub.rows) }),
+            )
+        }
+
+        // By category: sub-categories under a category that has them, instruments under one that has none. The
+        // provident funds keep their accounts as children.
+        val topById = topLevel.associateBy { it.id }
+        val shownCategories = finalCategories.map { line ->
+            val top = line.id?.let { topById[it] }
+            val rows = top?.let { countedByTop[it.id] }.orEmpty()
+            when {
+                top == null || top.id == pfCategory?.id -> line
+                kidsOf[top.id].isNullOrEmpty() ->
+                    if (rows.isEmpty()) line else line.copy(breakdown = { instrumentLines(rows) })
+
+                else -> line.copy(breakdown = {
+                    val (subs, gone) = split(top, rows, emptyTargets = true)
+                    subs.map {
+                        subLine(
+                            top,
+                            it,
+                            prefixed = false
+                        )
+                    } + listOfNotNull(closedLine(gone))
+                })
+            }
+        }
+
+        // A risk level or a group, made of [rows] from anywhere in the tree: the same tree cut down to them, with the
+        // needless levels left out. A category with one sub-category in play is one line ("Stocks › Equity"), and
+        // when everything sits under one line, that line's own parts show instead of it.
+        fun under(rows: List<HoldingRow>, pf: SummaryLine?): List<SummaryLine> {
+            val nodes = ArrayList<SummaryLine>()
+            val gone = ArrayList<HoldingRow>()
+            val byTop = rows.groupBy { topOf(it)?.id }
+            for (top in topLevel) {
+                if (top.id == pfCategory?.id) {
+                    pf?.let { nodes += withTargets(it) }; continue
+                }
+                val own = byTop[top.id] ?: continue
+                val whole = own.size == countedByTop[top.id].orEmpty().size
+                if (kidsOf[top.id].isNullOrEmpty()) {
+                    if (own.none(::isHeld)) gone += own
+                    else nodes += categoryLine(top, own, whole).copy(breakdown = {
+                        instrumentLines(
+                            own
+                        )
+                    })
+                    continue
+                }
+                val (subs, goneHere) = split(top, own, emptyTargets = false)
+                when {
+                    subs.isEmpty() -> gone += own
+                    subs.size == 1 && goneHere.isEmpty() -> nodes += subLine(
+                        top,
+                        subs[0],
+                        prefixed = true
+                    )
+
+                    else -> nodes += categoryLine(top, own, whole).copy(breakdown = {
+                        subs.map { subLine(top, it, prefixed = false) } + listOfNotNull(
+                            closedLine(
+                                goneHere
+                            )
+                        )
+                    })
+                }
+            }
+            if (pf != null && pfCategory == null) nodes += withTargets(pf)
+            // Holdings with no category tree behind them at all: listed as they are.
+            val orphans = byTop[null].orEmpty()
+            val loose = orphans.filter(::isHeld).map(::holdingLine)
+            gone += orphans.filterNot(::isHeld)
+            val closed = closedLine(gone)
+            return if (nodes.size == 1 && loose.isEmpty() && closed == null) nodes[0].parts
+            else nodes + loose + listOfNotNull(closed)
+        }
+
         fun composite(name: String, rows: List<HoldingRow>, pf: SummaryLine?): SummaryLine {
             val parts = listOfNotNull(
                 lineFor(
@@ -556,7 +748,10 @@ object InvestmentSummaryBuilder {
                     wealthPct = wealthPct,
                     tolerancePct = tolerancePct,
                 )
-            ).copy(children = emptyList())
+            ).copy(
+                children = emptyList(),
+                breakdown = if (rows.isEmpty() && pf == null) null else ({ under(rows, pf) }),
+            )
         }
 
         // Risk levels: by the finest category that has one; PF by its category.
@@ -595,7 +790,7 @@ object InvestmentSummaryBuilder {
 
         return InvestmentSummary(
             asOf = asOf,
-            categories = finalCategories,
+            categories = shownCategories,
             riskLevels = riskLines,
             groups = groupLines,
             total = total,

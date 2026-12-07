@@ -551,10 +551,13 @@ class TransactionEditorViewModel(application: Application) : AndroidViewModel(ap
         const val RECENT_TO = "account_to"
         const val RECENT_CATEGORY = "category"
 
-        /** Numbers as the user would type them: no exponent, no trailing zeros. */
+        /**
+         * Numbers as the user would type them: no exponent, no trailing zeros, up to six decimals (a quantity such
+         * as 0.058931 must come back whole when its row is opened again).
+         */
         fun plain(value: Double): String =
             if (value == value.toLong().toDouble()) value.toLong().toString()
-            else java.math.BigDecimal(value).setScale(4, java.math.RoundingMode.HALF_UP)
+            else java.math.BigDecimal(value).setScale(6, java.math.RoundingMode.HALF_UP)
                 .stripTrailingZeros().toPlainString()
     }
 }

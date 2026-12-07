@@ -323,14 +323,14 @@ fun ZerodhaImportSheet(
         plan.toInsert.take(40).forEach { p ->
             PreviewRow(
                 p.transaction.date.format(DATE), p.label,
-                p.transaction.quantity?.let { q -> "${FdMath.plain(q)} @ ${FdMath.plain(p.transaction.rate ?: 0.0)}" },
+                p.transaction.quantity?.let { q -> "${FdMath.units(q)} @ ${FdMath.units(p.transaction.rate ?: 0.0)}" },
                 MoneyFormat.amount(p.transaction.amount),
             )
         }
         plan.toHold.take(40).forEach { p ->
             PreviewRow(
                 "ex ${p.dividend.exDate.format(DATE)}", p.label,
-                "${FdMath.plain(p.dividend.quantity)} × ${FdMath.plain(p.dividend.perShare)}",
+                "${FdMath.units(p.dividend.quantity)} × ${FdMath.units(p.dividend.perShare)}",
                 MoneyFormat.amount(p.dividend.gross),
             )
         }

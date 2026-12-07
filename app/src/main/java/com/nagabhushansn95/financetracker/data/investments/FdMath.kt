@@ -85,9 +85,17 @@ object FdMath {
     }
 
     /** "6.25" rather than "6.25000" for rates and amounts in text. */
-    fun plain(value: Double): String =
+    fun plain(value: Double): String = plain(value, 4)
+
+    /**
+     * A unit count, a price or an amount of a stock or a fund, as typed: up to six decimals, which a fractional US
+     * share needs (0.058931). Four would cut it, and an entry opened for editing would be saved back cut.
+     */
+    fun units(value: Double): String = plain(value, 6)
+
+    private fun plain(value: Double, decimals: Int): String =
         if (value == value.toLong().toDouble()) value.toLong().toString()
-        else java.math.BigDecimal(value).setScale(4, java.math.RoundingMode.HALF_UP)
+        else java.math.BigDecimal(value).setScale(decimals, java.math.RoundingMode.HALF_UP)
             .stripTrailingZeros().toPlainString()
 
     fun daysLeft(maturity: LocalDate?, asOf: LocalDate): Long? =

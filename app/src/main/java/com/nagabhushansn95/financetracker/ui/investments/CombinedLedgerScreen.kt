@@ -249,7 +249,10 @@ fun CombinedLedgerScreen(
                                 MoneyFormat.amount(totals.income)
                             )
                             StatCell("XIRR", pct(totals.xirr))
-                            StatCell("", "")
+                            if (totals.taxDeducted > 0.005) StatCell(
+                                "TDS in them",
+                                MoneyFormat.amount(totals.taxDeducted)
+                            ) else StatCell("", "")
                         }
                     }
                 }

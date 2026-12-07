@@ -331,6 +331,149 @@ class InvestmentSummaryTest {
     }
 
     /**
+     * What the summary tables show under a line: sub-categories, then the instruments still held, and one closed line
+     * for what is not. A group or a risk level gets the same tree cut down to its members, without the levels that
+     * would hold a single line.
+     */
+    @Test
+    fun opensALineIntoItsSubCategoriesAndInstruments() = runTest {
+        InvestmentCategories.seedIfEmpty(db)
+        val categories = db.instrumentDao().getAllCategories()
+        val reit = categories.first { it.name == "REIT" }
+        val equity = categories.first { it.name == "Equity" }
+        val flexi = categories.first { it.name == "Flexi Cap" }
+
+        suspend fun instrument(name: String, type: InstrumentType, category: Long? = null): Long {
+            val i = Instrument(
+                name = name,
+                instrumentType = type,
+                categoryId = category,
+                createdTime = now,
+                modifiedTime = now
+            )
+            return if (type == InstrumentType.FIXED_DEPOSIT) db.instrumentDao()
+                .insert(i) else db.insertListed(i)
+        }
+
+        suspend fun tx(
+            date: String,
+            kind: TransactionKind,
+            amount: Double,
+            instrument: Long,
+            qty: Double
+        ) =
+            db.transactionDao().insert(
+                TransactionEntity(
+                    createdTime = now,
+                    modifiedTime = now,
+                    date = LocalDate.parse(date),
+                    kind = kind,
+                    instrumentId = instrument,
+                    particulars = "x",
+                    quantity = qty,
+                    amount = amount
+                )
+            )
+
+        val embassy = instrument("EMBASSY", InstrumentType.STOCK, reit.id)
+        val mindspace = instrument("MINDSPACE", InstrumentType.STOCK, reit.id)
+        val sold = instrument("ITC", InstrumentType.STOCK, equity.id)
+        val fund = instrument("Flexi Fund", InstrumentType.MUTUAL_FUND, flexi.id)
+        val fd1 = instrument("FD 1", InstrumentType.FIXED_DEPOSIT)
+        val fd2 = instrument("FD 2", InstrumentType.FIXED_DEPOSIT)
+        tx("2025-01-01", TransactionKind.INVEST, 10000.0, embassy, 100.0)
+        tx("2025-01-01", TransactionKind.INVEST, 3000.0, embassy, 30.0)
+        tx("2025-01-01", TransactionKind.INVEST, 5000.0, mindspace, 50.0)
+        tx(
+            "2025-06-01",
+            TransactionKind.REDEEM,
+            6000.0,
+            mindspace,
+            50.0
+        )     // sold out, 1,000 made
+        tx("2025-01-01", TransactionKind.INVEST, 4000.0, sold, 10.0)
+        tx("2025-06-01", TransactionKind.REDEEM, 3500.0, sold, 10.0)          // sold out, 500 lost
+        tx("2025-01-01", TransactionKind.INVEST, 20000.0, fund, 200.0)
+        tx("2025-01-01", TransactionKind.INVEST, 100000.0, fd1, 1.0)
+        tx("2025-01-01", TransactionKind.INVEST, 50000.0, fd2, 1.0)
+        tx(
+            "2025-07-01",
+            TransactionKind.REDEEM,
+            52000.0,
+            fd2,
+            1.0
+        )           // closed, 2,000 of interest
+
+        val groups = SummaryGroups.DEFAULTS + listOf(
+            com.nagabhushansn95.financetracker.data.db.entity.SummaryGroup(
+                name = "REITs",
+                displayOrder = 3,
+                members = SummaryGroups.format(listOf(GroupMember.Category(reit.id)))
+            )
+        )
+        val summary = InvestmentSummaryBuilder.build(
+            db.instrumentDao().getAll(),
+            db.instrumentDao().getAllCategories(),
+            db.transactionDao().getAllWithInstrument(),
+            db.instrumentDao().getAllSecurities(),
+            emptyList(),
+            emptyList(),
+            db.instrumentDao().getAllRiskLevels(),
+            null,
+            today,
+            summaryGroups = groups,
+        )
+
+        // By category: Stocks opens to the sub-category that still holds something; Equity, sold out, is in the
+        // closed line. REIT opens to its stock and its own closed line.
+        val stocks = summary.categories.first { it.name == InvestmentCategories.STOCKS }
+        assertEquals(listOf("REIT", "Closed (1)"), stocks.parts.map { it.name })
+        assertEquals(-500.0, stocks.parts.last().realised, 1e-9)
+        assertTrue(stocks.parts.last().closed)
+        val reitLine = stocks.parts.first()
+        assertEquals(listOf("EMBASSY", "Closed (1)"), reitLine.parts.map { it.name })
+        val embassyLine = reitLine.parts.first()
+        assertEquals(embassy, embassyLine.instrumentId)
+        assertEquals(InstrumentType.STOCK, embassyLine.instrumentType)
+        assertEquals(13000.0, embassyLine.invested, 1e-9)
+        assertTrue(!embassyLine.expandable)
+        assertEquals(1000.0, reitLine.parts.last().realised, 1e-9)
+        // A closed line opens to the instruments it adds up.
+        assertEquals(listOf("MINDSPACE"), reitLine.parts.last().parts.map { it.name })
+        assertEquals(mindspace, reitLine.parts.last().parts.single().instrumentId)
+        assertEquals(listOf("ITC"), stocks.parts.last().parts.map { it.name })
+        // The parts add up to the line above them.
+        assertEquals(stocks.realised, stocks.parts.sumOf { it.realised }, 1e-9)
+        assertEquals(stocks.invested, stocks.parts.sumOf { it.invested }, 1e-9)
+
+        // A category without sub-categories opens straight to its instruments.
+        val deposits = summary.categories.first { it.name == InvestmentCategories.FIXED_DEPOSITS }
+        assertEquals(listOf("FD 1", "Closed (1)"), deposits.parts.map { it.name })
+        assertEquals(fd1, deposits.parts.first().instrumentId)
+        assertEquals(2000.0, deposits.parts.last().realised, 1e-9)
+
+        // A group inside one sub-category opens straight to the instruments.
+        val reits = summary.groups.first { it.name == "REITs" }
+        assertEquals(listOf("EMBASSY", "Closed (1)"), reits.parts.map { it.name })
+
+        // A wider group keeps the tree: a category with one sub-category in play is one line, one with a closed
+        // line beside it keeps its level.
+        val liquid = summary.groups.first { it.name == "Liquid" }
+        assertEquals(
+            listOf(
+                InvestmentCategories.FIXED_DEPOSITS,
+                "Mutual Funds › Flexi Cap",
+                InvestmentCategories.STOCKS
+            ),
+            liquid.parts.map { it.name }
+        )
+        assertEquals(listOf("Flexi Fund"), liquid.parts[1].parts.map { it.name })
+        assertEquals(listOf("REIT", "Closed (1)"), liquid.parts[2].parts.map { it.name })
+        assertEquals(liquid.realised, liquid.parts.sumOf { it.realised }, 1e-9)
+        assertEquals(liquid.current, liquid.parts.sumOf { it.current }, 1e-9)
+    }
+
+    /**
      * A dollar ETF bought from a dollar demat account: its cost is the rupees the dollars cost to load, its value the
      * units at the latest price and rate, and the own-currency position keeps the dollar figures.
      */

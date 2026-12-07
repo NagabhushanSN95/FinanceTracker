@@ -20,6 +20,7 @@ private val SECTIONS = listOf(
         The + button on Home or Transactions opens the editor for the three cash kinds; press and hold an account on Home to start with it chosen.
         Invest and Redeem are recorded on the instrument's own screen under Investments (the + on a stock, a fund, a deposit, a policy, a provident fund, a loan or an account under Others),
         and any row on an instrument in the ledger opens that screen when pressed and held. The + on a stock or fund offers Buy, Sell, Dividend, Bonus shares, Stock split and Charges.
+        A dividend's row shows what the bank credited. The Dividends figure of the holding and its XIRR count the dividend before TDS (units × per unit), since the tax deducted is yours to claim; the TDS is named under the figures.
     """,
     "Accounts and instruments" to """
         Accounts hold cash: wallets, banks, credit cards (negative balance = outstanding), demat and provident funds. They are added and edited under Manage › Accounts.
@@ -50,6 +51,12 @@ private val SECTIONS = listOf(
         Nothing about investments shows until you press and hold the "Cash & bank" card on Home and pass the phone's own unlock
         (fingerprint, pattern or PIN). The Investments card and the menu entry then appear, and stay while the app is in use and for five
         minutes after it goes to the background. Press and hold the card again to hide them.
+    """,
+    "Investment summary" to """
+        The three tables under Investments (by category, by risk, and your own groups) open on a tap: a row shows what it is made of,
+        down to the funds, stocks, deposits and policies still held, largest first. What is no longer held is added up in one Closed line,
+        so the rows add up to the row above them; it opens to those instruments, the last one closed first. A group or a risk level made of one sub-category opens straight to its instruments.
+        A tap on an instrument opens its screen. Press and hold any row for all its figures in full.
     """,
     "Price position" to """
         The Mutual funds and Stocks & ETFs lists can show three scores that place today's price (or NAV) against the security's own history.

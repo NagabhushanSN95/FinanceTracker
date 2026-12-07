@@ -29,7 +29,8 @@ class HoldingsTest {
         amount: Double,
         qty: Double? = null,
         currency: String = "INR",
-        fx: Double? = null
+        fx: Double? = null,
+        rate: Double? = null,
     ) =
         TransactionEntity(
             id = nextId++,
@@ -40,9 +41,81 @@ class HoldingsTest {
             instrumentId = 1,
             particulars = "x",
             quantity = qty,
+            rate = rate,
             amount = amount,
             fxRate = fx
         )
+
+    /** A dividend counts before TDS (units × per unit) in the income and in the cash flows; the row keeps the credit. */
+    @Test
+    fun countsADividendBeforeTds() {
+        val rows = listOf(
+            row("2026-06-18", TransactionKind.INVEST, 195534.0, qty = 612.0),
+            row(
+                "2026-08-19",
+                TransactionKind.INCOME,
+                3326.2,
+                qty = 612.0,
+                rate = 5.6
+            ),   // 3,427.20 less TDS 101
+            row(
+                "2026-11-12",
+                TransactionKind.INCOME,
+                32.22,
+                qty = 5.0,
+                rate = 6.444
+            ),    // paid in full
+            row(
+                "2026-11-13",
+                TransactionKind.INCOME,
+                50.0
+            ),                              // no units or rate recorded
+            row(
+                "2026-11-14",
+                TransactionKind.INCOME,
+                58.3,
+                qty = 10.0,
+                rate = 5.8
+            ),      // rate rounded down: as credited
+        )
+        val p = Holdings.position(1, rows)
+        assertEquals(3427.2 + 32.22 + 50.0 + 58.3, p.income, 1e-6)
+        assertEquals(101.0, p.taxDeducted, 1e-6)
+        assertEquals(3326.2 + 32.22 + 50.0 + 58.3, p.incomeCredited, 1e-6)
+        assertEquals(
+            listOf(-195534.0, 3427.2, 32.22, 50.0, 58.3),
+            p.cashFlows.map { Math.round(it.amount * 100) / 100.0 })
+        // In another currency the rupee value is scaled by the same share.
+        val inRupees = Holdings.position(1, rows, amountOf = { it.amount * 90 })
+        assertEquals(101.0 * 90, inRupees.taxDeducted, 1e-6)
+        // A deposit's interest row is taken as credited, whatever its quantity and rate say.
+        val deposit = Holdings.position(1, rows, unitBased = false)
+        assertEquals(3326.2 + 32.22 + 50.0 + 58.3, deposit.income, 1e-6)
+        assertEquals(0.0, deposit.taxDeducted, 0.0)
+    }
+
+    /** A fractional US share: what a sale leaves in the sixth decimal is still held, with its share of the cost. */
+    @Test
+    fun keepsSixDecimalsOfAFractionalShare() {
+        val p = Holdings.position(
+            1, listOf(
+                row("2026-11-17", TransactionKind.INVEST, 40.0, qty = 0.059451),
+                row("2026-11-25", TransactionKind.REDEEM, 39.0, qty = 0.059101),
+            )
+        )
+        assertEquals(0.00035, p.units, 1e-9)
+        assertEquals(40.0 * 0.00035 / 0.059451, p.costHeld, 1e-6)
+        // Sold to the last unit, nothing is left over from the arithmetic.
+        val gone = Holdings.position(
+            1, listOf(
+                row("2026-11-17", TransactionKind.INVEST, 40.0, qty = 0.059451),
+                row("2026-11-18", TransactionKind.INVEST, 20.0, qty = 0.029702),
+                row("2026-11-25", TransactionKind.REDEEM, 61.0, qty = 0.089153),
+            )
+        )
+        assertEquals(0.0, gone.units, 0.0)
+        assertEquals(0.0, gone.costHeld, 0.0)
+    }
 
     @Test
     fun fifoWithPartialSaleBonusAndDividend() {

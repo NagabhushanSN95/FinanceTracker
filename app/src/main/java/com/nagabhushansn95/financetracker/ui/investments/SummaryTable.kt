@@ -3,6 +3,7 @@ package com.nagabhushansn95.financetracker.ui.investments
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,9 +19,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -173,9 +176,12 @@ private fun MetricPickerDialog(
 }
 
 /**
- * The summary as a narrow table: a name column and up to four metric [columns] that fit a phone. Tap a row to expand
- * it: every metric, the notes, and the sub-lines underneath. With the Target column the allocation bars show.
+ * The summary as a narrow table: a name column and up to four metric [columns] that fit a phone. Tap a row to open
+ * what it is made of: sub-categories, then the instruments still held, and a "Closed" line for the rest, which opens
+ * to those in turn; a tap on an instrument opens its screen ([onOpen]). Press and hold a row for all its figures. With the Target column the
+ * allocation bars show. [panel] keeps this table's open rows apart from another table's rows of the same name.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SummaryTable(
     lines: List<SummaryLine>,
@@ -183,11 +189,14 @@ fun SummaryTable(
     columns: List<Metric>,
     expanded: Set<String>,
     onToggle: (String) -> Unit,
+    panel: String,
+    onOpen: (SummaryLine) -> Unit,
     footer: SummaryLine? = null,
 ) {
+    var details by remember { mutableStateOf<SummaryLine?>(null) }
     Column {
         Row(modifier = Modifier.padding(vertical = 6.dp)) {
-            Box(modifier = Modifier.weight(1.4f))
+            Box(modifier = Modifier.weight(NAME_WEIGHT))
             columns.forEach {
                 Text(
                     it.label,
@@ -205,11 +214,13 @@ fun SummaryTable(
                 line,
                 summary,
                 columns,
-                key = line.name,
+                key = "$panel/${line.name}",
                 indent = 0.dp,
                 bold = true,
                 expanded = expanded,
-                onToggle = onToggle
+                onToggle = onToggle,
+                onOpen = onOpen,
+                onDetails = { details = it },
             )
         }
         if (footer != null) {
@@ -222,11 +233,33 @@ fun SummaryTable(
                 indent = 0.dp,
                 marker = null,
                 onClick = null,
+                onLongClick = { details = footer },
                 bar = false
             )
         }
     }
+    details?.let { line ->
+        ModalBottomSheet(onDismissRequest = { details = null }) {
+            Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+                Text(
+                    line.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                LineDetails(line, summary, indent = 0.dp)
+            }
+        }
+    }
 }
+
+private const val NAME_WEIGHT = 1.4f
+
+/** How far each level sits in from the one above, and the room kept for the ▸ / ▾ in front of a name. */
+private val LEVEL_INDENT = 12.dp
+private val MARKER_WIDTH = 14.dp
+
+/** An instrument's name up to this long ("FD #88") stays in the name column; a longer one gets its own line. */
+private const val INLINE_NAME_CHARS = 7
 
 @Composable
 private fun LineBlock(
@@ -237,34 +270,56 @@ private fun LineBlock(
     indent: Dp,
     bold: Boolean,
     expanded: Set<String>,
-    onToggle: (String) -> Unit
+    onToggle: (String) -> Unit,
+    onOpen: (SummaryLine) -> Unit,
+    onDetails: (SummaryLine) -> Unit,
+    stacked: Boolean = false,
 ) {
-    val open = key in expanded
+    // An instrument and a provident-fund account open their own screens; every other line with something under it
+    // folds and unfolds.
+    val opens = line.instrumentId != null || line.accountId != null
+    val folds = !opens && line.expandable
+    val open = folds && key in expanded
     LineRow(
         line,
         s,
         columns,
         bold = bold,
         indent = indent,
-        marker = if (open) "▾" else "▸",
-        onClick = { onToggle(key) })
-    if (open) {
-        LineDetails(line, s, indent = indent + 12.dp)
-        line.children.forEach { child ->
-            LineBlock(
-                child,
-                s,
-                columns,
-                key = "$key/${child.name}",
-                indent = indent + 16.dp,
-                bold = false,
-                expanded = expanded,
-                onToggle = onToggle
-            )
-        }
+        marker = if (!folds) "" else if (open) "▾" else "▸",
+        onClick = when {
+            opens -> ({ onOpen(line) })
+            folds -> ({ onToggle(key) })
+            else -> null
+        },
+        onLongClick = { onDetails(line) },
+        stacked = stacked,
+    )
+    // Among instruments, the closed line is laid out as they are: at that depth "Closed (2)" would wrap.
+    val amongInstruments = open && line.parts.any { it.instrumentId != null }
+    if (open) line.parts.forEach { child ->
+        LineBlock(
+            child,
+            s,
+            columns,
+            key = "$key/${child.name}",
+            indent = indent + LEVEL_INDENT,
+            bold = false,
+            expanded = expanded,
+            onToggle = onToggle,
+            onOpen = onOpen,
+            onDetails = onDetails,
+            stacked = child.instrumentId != null && child.name.length > INLINE_NAME_CHARS ||
+                    child.closed && amongInstruments,
+        )
     }
 }
 
+/**
+ * One line of the table. [marker] is the fold arrow in front of the name: an empty one keeps the name in line with
+ * its folding neighbours, null leaves no room for one (the total). [stacked] gives the name a line of its own across
+ * the table, the figures under it: an instrument with a long name, since a fund's does not fit the name column.
+ */
 @Composable
 private fun LineRow(
     line: SummaryLine,
@@ -274,25 +329,61 @@ private fun LineRow(
     indent: Dp,
     marker: String?,
     onClick: (() -> Unit)?,
-    bar: Boolean = true
+    onLongClick: () -> Unit,
+    bar: Boolean = true,
+    stacked: Boolean = false,
 ) {
     val weight = if (bold) FontWeight.SemiBold else FontWeight.Normal
+    val nameColour =
+        if (line.closed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+    val gutter = if (marker != null) MARKER_WIDTH else 0.dp
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .combinedClickable(onClick = onClick ?: {}, onLongClick = onLongClick)
             .padding(vertical = 6.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                (marker?.let { "$it " } ?: "") + line.name,
+        if (stacked) Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = indent)
+        ) {
+            if (marker != null) Text(
+                marker,
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = weight,
-                modifier = Modifier
-                    .weight(1.4f)
-                    .padding(start = indent),
+                modifier = Modifier.width(MARKER_WIDTH),
+            )
+            Text(
+                line.name,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = weight,
+                color = nameColour,
                 maxLines = 2,
             )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .weight(NAME_WEIGHT)
+                    .padding(start = indent)
+            ) {
+                if (!stacked) {
+                    if (marker != null) Text(
+                        marker,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = weight,
+                        modifier = Modifier.width(MARKER_WIDTH),
+                    )
+                    Text(
+                        line.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = weight,
+                        color = nameColour,
+                        maxLines = 2,
+                    )
+                }
+            }
             columns.forEach { m ->
                 val (text, signed) = m.cell(line, s)
                 Text(
@@ -313,7 +404,7 @@ private fun LineRow(
                 share = s.currentShare(line),
                 target = line.targetPct,
                 tolerance = line.tolerancePct,
-                modifier = Modifier.padding(start = indent, top = 3.dp)
+                modifier = Modifier.padding(start = indent + gutter, top = 3.dp)
             )
         }
     }
@@ -408,7 +499,7 @@ fun AllocationBar(
     }
 }
 
-/** Everything about a line, two metrics per row, with full amounts. */
+/** Everything about a line, two metrics per row, with full amounts: what press and hold on a row shows. */
 @Composable
 fun LineDetails(line: SummaryLine, s: InvestmentSummary, indent: Dp) {
     val pairs: List<Triple<String, String, Double?>> = listOf(

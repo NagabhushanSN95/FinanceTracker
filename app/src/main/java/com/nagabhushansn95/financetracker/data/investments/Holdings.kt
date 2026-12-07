@@ -39,7 +39,10 @@ data class Position(
     /** Everything ever taken out (sales, maturities). */
     val totalRedeemed: Double,
     val realised: Double,
-    /** Dividends, interest and other INCOME rows tagged with the instrument. */
+    /**
+     * Dividends, interest and other INCOME rows tagged with the instrument. A dividend of a stock or a fund counts
+     * before tax deducted at source (see [Holdings.grossIncome]); [taxDeducted] is the part that never reached the bank.
+     */
     val income: Double,
     val firstDate: LocalDate?,
     val lastDate: LocalDate?,
@@ -47,7 +50,12 @@ data class Position(
     val cashFlows: List<CashFlow>,
     /** Units still held through each cash account (null: bought without an account), when more than one is involved. */
     val unitsByAccount: Map<Long?, Double> = emptyMap(),
+    /** TDS inside [income]: what the dividends came to less what was credited. */
+    val taxDeducted: Double = 0.0,
 ) {
+    /** The income that reached an account. */
+    val incomeCredited: Double get() = income - taxDeducted
+
     val averageCost: Double? get() = if (hasUnits && units > UNIT_EPSILON) costHeld / units else null
 
     /** Market value from a unit price, or the given total; falls back to cost when nothing is known. */
@@ -58,7 +66,8 @@ data class Position(
     }
 
     companion object {
-        const val UNIT_EPSILON = 0.0005
+        /** Half of the sixth decimal: units are kept to six, so anything smaller is rounding, not a holding. */
+        const val UNIT_EPSILON = 0.0000005
     }
 }
 
@@ -131,6 +140,16 @@ object Holdings {
             }
     }
 
+    /**
+     * What an INCOME row of a stock or a fund paid before tax deducted at source, given the [credited] value of its
+     * amount: units × per unit when both are recorded and come to more than the amount, which is what the bank
+     * credited. TDS is tax paid in the holder's name, not a cost of the holding, so returns count the whole dividend.
+     */
+    fun grossIncome(row: TransactionEntity, credited: Double = row.amount): Double {
+        val declared = (row.quantity ?: return credited) * (row.rate ?: return credited)
+        return if (row.amount > 0 && declared > row.amount + 0.005) credited * declared / row.amount else credited
+    }
+
     /** One step of a holding's history: a ledger row, or an event that added units. */
     private sealed class Step(val date: LocalDate) {
         class Cash(val row: TransactionEntity) : Step(row.date)
@@ -151,6 +170,7 @@ object Holdings {
         var redeemed = 0.0
         var realised = 0.0
         var income = 0.0
+        var taxDeducted = 0.0
         val flows = ArrayList<CashFlow>()
         val hasUnits =
             unitBased && rows.any { it.quantity != null && (it.kind == TransactionKind.INVEST || it.kind == TransactionKind.REDEEM) }
@@ -259,9 +279,12 @@ object Holdings {
                 }
 
                 TransactionKind.INCOME -> {
-                    // Dividends and interest; bonus and split units are events, not rows.
-                    income += amount
-                    if (amount != 0.0) flows += CashFlow(t.date, amount)
+                    // Dividends and interest; bonus and split units are events, not rows. A dividend counts before
+                    // TDS; a deposit's interest row carries no per-unit rate and stays as credited.
+                    val gross = if (unitBased) grossIncome(t, amount) else amount
+                    income += gross
+                    taxDeducted += gross - amount
+                    if (gross != 0.0) flows += CashFlow(t.date, gross)
                 }
 
                 TransactionKind.EXPENSE -> {
@@ -295,6 +318,7 @@ object Holdings {
             unitsByAccount = lots.groupBy { it.account }
                 .mapValues { (_, l) -> l.sumOf { it.units } }
                 .filterValues { it > Position.UNIT_EPSILON },
+            taxDeducted = taxDeducted,
         )
     }
 

@@ -88,7 +88,7 @@ class LedgerLookups(
 
     private fun quantityRate(t: TransactionEntity): String {
         val q = t.quantity ?: return ""
-        val qText = if (q == q.toLong().toDouble()) q.toLong().toString() else "%.3f".format(q)
+        val qText = com.nagabhushansn95.financetracker.data.investments.FdMath.units(q)
         return t.rate?.let { " $qText @ %.2f".format(it) } ?: " ×$qText"
     }
 }

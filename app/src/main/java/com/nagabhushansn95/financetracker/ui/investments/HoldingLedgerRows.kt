@@ -62,13 +62,13 @@ internal fun LedgerUnitsRow(
                 style = MaterialTheme.typography.bodyMedium
             )
             Text(
-                "${event.date.format(SHORT_DATE)} · +${FdMath.plain(event.units ?: 0.0)} units",
+                "${event.date.format(SHORT_DATE)} · +${FdMath.units(event.units ?: 0.0)} units",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Text(
-            "+${FdMath.plain(event.units ?: 0.0)}",
+            "+${FdMath.units(event.units ?: 0.0)}",
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.tertiary,
@@ -97,13 +97,13 @@ internal fun LedgerCashRow(
         t.date.format(SHORT_DATE),
         when (kind) {
             HoldingEntryKind.BUY, HoldingEntryKind.SELL -> t.quantity?.let { q ->
-                t.rate?.let { "${FdMath.plain(q)} @ %.2f".format(it) } ?: "${FdMath.plain(q)} units"
+                t.rate?.let { "${FdMath.units(q)} @ %.2f".format(it) } ?: "${FdMath.units(q)} units"
             }
 
             HoldingEntryKind.DIVIDEND -> listOfNotNull(
                 t.exDate?.let { "ex ${it.format(SHORT_DATE)}" },
                 t.rate?.takeIf { it > 0 }?.let { r ->
-                    t.quantity?.let { q -> "${FdMath.plain(q)} × %.2f".format(r) }
+                    t.quantity?.let { q -> "${FdMath.units(q)} × %.2f".format(r) }
                         ?: "%.2f per unit".format(r)
                 },
             ).joinToString(" · ").ifEmpty { null }

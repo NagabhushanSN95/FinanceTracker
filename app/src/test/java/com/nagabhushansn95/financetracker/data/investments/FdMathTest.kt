@@ -81,5 +81,10 @@ class FdMathTest {
         assertNull(FdMath.periodLabel(0, 0))
         assertEquals("6.25", FdMath.plain(6.25))
         assertEquals("7", FdMath.plain(7.0))
+        // Units, prices and amounts of a holding keep six decimals; other figures four.
+        assertEquals("0.058931", FdMath.units(0.058931))
+        assertEquals("0.05893", FdMath.units(0.05893))
+        assertEquals("263.658", FdMath.units(263.658))
+        assertEquals("0.0589", FdMath.plain(0.058931))
     }
 }

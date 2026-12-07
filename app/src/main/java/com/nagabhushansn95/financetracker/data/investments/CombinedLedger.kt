@@ -75,8 +75,10 @@ data class CombinedTotals(
     val invested: Double,
     val current: Double,
     val realised: Double,
+    /** Dividends before TDS, as on a holding's own screen; [taxDeducted] is the TDS in them. */
     val income: Double,
     val xirr: Double?,
+    val taxDeducted: Double = 0.0,
 ) {
     val heldProfit: Double get() = current - invested
 }
@@ -154,6 +156,7 @@ object CombinedLedger {
             realised = rows.sumOf { it.position.realised },
             income = rows.sumOf { it.position.income },
             xirr = Holdings.xirr(rows.flatMap { it.position.cashFlows }, current, asOf),
+            taxDeducted = rows.sumOf { it.position.taxDeducted },
         )
     }
 

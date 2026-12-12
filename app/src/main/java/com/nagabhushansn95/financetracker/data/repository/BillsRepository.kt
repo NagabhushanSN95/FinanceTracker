@@ -12,6 +12,7 @@ import com.nagabhushansn95.financetracker.data.db.entity.CreditAgency
 import com.nagabhushansn95.financetracker.data.db.entity.CreditScore
 import com.nagabhushansn95.financetracker.data.db.entity.TransactionEntity
 import com.nagabhushansn95.financetracker.data.db.entity.TransactionKind
+import com.nagabhushansn95.financetracker.data.db.entity.ValidityUnit
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -230,19 +231,33 @@ class BillsRepository(private val db: AppDatabase) {
 
     // --- credit scores
 
-    suspend fun addAgency(name: String, notes: String? = null): Long {
-        require(name.isNotBlank()) { "A name is needed" }
-        return dao.insertAgency(
-            CreditAgency(
-                name = name.trim(),
-                displayOrder = dao.maxAgencyOrder() + 1,
-                notes = notes?.trim()?.ifBlank { null })
-        )
+    suspend fun addAgency(name: String, notes: String? = null): Long =
+        addAgency(CreditAgency(name = name, displayOrder = 0, notes = notes))
+
+    /** Adds [draft] (its name and reminder) after the agencies already there. */
+    suspend fun addAgency(draft: CreditAgency): Long {
+        val agency = cleaned(draft)
+        return dao.insertAgency(agency.copy(id = 0, displayOrder = dao.maxAgencyOrder() + 1))
     }
 
-    suspend fun updateAgency(agency: CreditAgency) {
+    suspend fun updateAgency(agency: CreditAgency) = dao.updateAgency(cleaned(agency))
+
+    /** Checks an agency and keeps only the fields its reminder uses. */
+    private fun cleaned(agency: CreditAgency): CreditAgency {
         require(agency.name.isNotBlank()) { "A name is needed" }
-        dao.updateAgency(agency.copy(name = agency.name.trim()))
+        val calendar = agency.schedule == BillSchedule.CALENDAR
+        val duration = agency.schedule == BillSchedule.DURATION
+        require(!calendar || agency.everyMonths >= 1) { "The months between checks must be at least one" }
+        require(!calendar || agency.firstDue != null) { "Pick the date of the next check" }
+        require(!duration || (agency.validity ?: 0) >= 1) { "The validity must be at least one" }
+        return agency.copy(
+            name = agency.name.trim(),
+            notes = agency.notes?.trim()?.ifBlank { null },
+            everyMonths = if (calendar) agency.everyMonths else 1,
+            firstDue = if (calendar) agency.firstDue else null,
+            validity = if (duration) agency.validity else null,
+            validityUnit = if (duration) agency.validityUnit else ValidityUnit.DAYS,
+        )
     }
 
     /** The agency goes with every score recorded under it. */

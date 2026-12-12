@@ -437,6 +437,9 @@ fun HomeScreen() {
                                 launchSingleTop = true
                             }
                         },
+                        onOpenScores = {
+                            navController.navigate(BillRoutes.CREDIT) { launchSingleTop = true }
+                        },
                         investmentsUnlocked = investmentsUnlocked,
                         onToggleInvestments = { toggleInvestments() },
                     )

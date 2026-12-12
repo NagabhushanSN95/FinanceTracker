@@ -140,13 +140,28 @@ data class BillPayment(
     val skipped: Boolean get() = transactionId == null
 }
 
-/** A credit bureau (CIBIL, Experian, …) whose scores are recorded under Bills. */
+/**
+ * A credit bureau (CIBIL, Experian, …) whose scores are recorded under Bills. [schedule] says when Home reminds
+ * about the next reading, the way a bill's does: by the calendar (every so many months on a day of the month,
+ * counted from [firstDue]), by validity (so long after the latest reading), or not at all when null.
+ */
 @Entity(tableName = "credit_agencies")
 data class CreditAgency(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     @ColumnInfo(name = "display_order") val displayOrder: Int,
     val notes: String? = null,
+    val schedule: BillSchedule? = null,
+    /** CALENDAR: the months between checks. */
+    @ColumnInfo(name = "every_months", defaultValue = "1") val everyMonths: Int = 1,
+    /** CALENDAR: the check the schedule starts from; its day of the month is the day of every later one. */
+    @ColumnInfo(name = "first_due") val firstDue: LocalDate? = null,
+    /** DURATION: how long after a reading the next one falls due, in [validityUnit]s. */
+    val validity: Int? = null,
+    @ColumnInfo(
+        name = "validity_unit",
+        defaultValue = "DAYS"
+    ) val validityUnit: ValidityUnit = ValidityUnit.DAYS,
 )
 
 /** One reading of a credit score: the agency, the date it was checked, and the score. Not a transaction. */

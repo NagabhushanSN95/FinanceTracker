@@ -17,7 +17,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,6 +31,9 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -55,19 +57,25 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.nagabhushansn95.financetracker.data.bills.ScoreChecks
+import com.nagabhushansn95.financetracker.data.db.entity.BillSchedule
 import com.nagabhushansn95.financetracker.data.db.entity.CreditAgency
 import com.nagabhushansn95.financetracker.data.db.entity.CreditScore
+import com.nagabhushansn95.financetracker.data.db.entity.ValidityUnit
+import com.nagabhushansn95.financetracker.data.investments.Alerts
 import com.nagabhushansn95.financetracker.ui.common.ConfirmDeleteDialog
 import com.nagabhushansn95.financetracker.ui.common.DateField
 import com.nagabhushansn95.financetracker.ui.common.FormSheet
 import com.nagabhushansn95.financetracker.ui.common.SHORT_DATE
 import com.nagabhushansn95.financetracker.ui.theme.appTopBarColors
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 /**
  * Credit scores by agency: the readings newest first under each, with a line of the readings when there are a few.
  * + records a reading; "Add agency" in the top bar adds a bureau. Press and hold a reading to change or delete it,
- * or an agency's title to rename or delete it (its readings go with it).
+ * or an agency's title to rename it, set its reminder or delete it (its readings go with it). Under the title is
+ * the reminder and when the next reading is due, which is what Home's alert goes by.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -84,6 +92,7 @@ fun CreditScoreScreen(onBack: () -> Unit, viewModel: BillsViewModel = viewModel(
     LaunchedEffect(message) {
         message?.let { snackbar.showSnackbar(it); viewModel.messageShown() }
     }
+    val today = remember { LocalDate.now() }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
@@ -112,7 +121,7 @@ fun CreditScoreScreen(onBack: () -> Unit, viewModel: BillsViewModel = viewModel(
         ) {
             item {
                 Text(
-                    "Not money, but close to it: the score each bureau gives, as and when you check it. CIBIL comes first; add the others as they come up.",
+                    "Not money, but close to it: the score each bureau gives, as and when you check it. CIBIL comes first; add the others as they come up. Press and hold an agency to rename it or set a reminder for the next check.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -124,6 +133,8 @@ fun CreditScoreScreen(onBack: () -> Unit, viewModel: BillsViewModel = viewModel(
             state.agencies.forEach { agency ->
                 val scores = state.scores.filter { it.agencyId == agency.id }
                     .sortedWith(compareBy({ it.date }, { it.id }))
+                val due = ScoreChecks.nextDue(agency, scores.map { it.date }, today)
+                val dueNow = due != null && !due.isAfter(today)
                 item(key = "a${agency.id}") {
                     Row(
                         modifier = Modifier
@@ -134,12 +145,30 @@ fun CreditScoreScreen(onBack: () -> Unit, viewModel: BillsViewModel = viewModel(
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            agency.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                agency.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                ScoreChecks.scheduleText(agency) + when {
+                                    due == null -> ""
+                                    dueNow -> " · check ${
+                                        Alerts.phrase(
+                                            ChronoUnit.DAYS.between(
+                                                today,
+                                                due
+                                            )
+                                        )
+                                    }"
+
+                                    else -> " · next check ${due.format(SHORT_DATE)}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (dueNow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         scores.lastOrNull()?.let {
                             Text(
                                 it.score.toString(),
@@ -209,11 +238,11 @@ fun CreditScoreScreen(onBack: () -> Unit, viewModel: BillsViewModel = viewModel(
         onDelete = editing?.let { s -> { confirmDeleteScore = s } },
         onDismiss = { adding = false; editing = null },
     )
-    if (addingAgency || editingAgency != null) AgencyDialog(
+    if (addingAgency || editingAgency != null) AgencySheet(
         existing = editingAgency,
-        onSave = { name ->
-            val e = editingAgency
-            if (e == null) viewModel.addAgency(name) else viewModel.updateAgency(e.copy(name = name))
+        nextDue = editingAgency?.let { a -> ScoreChecks.nextDueOf(a, state.scores, today) },
+        onSave = { draft ->
+            if (editingAgency == null) viewModel.addAgency(draft) else viewModel.updateAgency(draft)
             addingAgency = false; editingAgency = null
         },
         onDelete = editingAgency?.let { a -> { confirmDeleteAgency = a } },
@@ -357,38 +386,146 @@ private fun ScoreSheet(
     }
 }
 
+/**
+ * An agency: its name and when Home reminds about the next reading. By the calendar the checks fall every so many
+ * months on the day of the date picked; by validity the next one falls due so long after the latest reading.
+ * [nextDue] is the check the agency's present reminder is waiting for, shown as the date to start from.
+ */
 @Composable
-private fun AgencyDialog(
+private fun AgencySheet(
     existing: CreditAgency?,
-    onSave: (String) -> Unit,
+    nextDue: LocalDate?,
+    onSave: (CreditAgency) -> Unit,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Add agency" else "Rename agency") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    var schedule by remember { mutableStateOf(existing?.schedule) }
+    val shownDue = remember { nextDue ?: LocalDate.now() }
+    var due by remember { mutableStateOf<LocalDate?>(shownDue) }
+    var everyMonths by remember { mutableStateOf((existing?.everyMonths ?: 1).toString()) }
+    var validity by remember {
+        mutableStateOf((existing?.validity ?: ScoreChecks.DEFAULT_VALIDITY_DAYS).toString())
+    }
+    var validityUnit by remember { mutableStateOf(existing?.validityUnit ?: ValidityUnit.DAYS) }
+    val months = everyMonths.trim().toIntOrNull()
+    val validityCount = validity.trim().toIntOrNull()
+    val problem = when {
+        name.isBlank() -> "Enter the name"
+        schedule == BillSchedule.CALENDAR && due == null -> "Pick the date of the next check"
+        schedule == BillSchedule.CALENDAR && (months == null || months < 1) -> "Enter the months between checks"
+        schedule == BillSchedule.DURATION && (validityCount == null || validityCount < 1) -> "Enter the validity"
+        else -> null
+    }
+    FormSheet(
+        title = if (existing == null) "Add agency" else "Edit agency",
+        onDismiss = onDismiss
+    ) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text("Name") },
+            placeholder = { Text("Experian") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text("Remind me to check", style = MaterialTheme.typography.labelLarge)
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            listOf(
+                null to "Never",
+                BillSchedule.CALENDAR to "By the calendar",
+                BillSchedule.DURATION to "By validity",
+            ).forEachIndexed { i, (s, label) ->
+                SegmentedButton(
+                    selected = schedule == s,
+                    onClick = { schedule = s },
+                    shape = SegmentedButtonDefaults.itemShape(i, 3),
+                    label = { Text(label) },
+                )
+            }
+        }
+        when (schedule) {
+            null -> Text(
+                "No alert on Home; the readings are kept all the same.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            BillSchedule.CALENDAR -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DateField("Next check", due, { due = it }, Modifier.weight(1f))
+                    OutlinedTextField(
+                        value = everyMonths,
+                        onValueChange = { everyMonths = it.filter { c -> c.isDigit() }.take(3) },
+                        label = { Text("Every (months)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Text(
+                    "Due on that day every ${months ?: "…"} month(s). A reading counts for the check nearest its date, so one taken a little early or late does not shift the rest.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            BillSchedule.DURATION -> {
                 OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Name") },
-                    placeholder = { Text("Experian") },
+                    value = validity,
+                    onValueChange = { validity = it.filter { c -> c.isDigit() }.take(4) },
+                    label = { Text("Validity") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (onDelete != null) TextButton(onClick = onDelete) {
-                    Text("Delete agency", color = MaterialTheme.colorScheme.error)
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    ValidityUnit.entries.forEachIndexed { i, u ->
+                        SegmentedButton(
+                            selected = validityUnit == u,
+                            onClick = { validityUnit = u },
+                            shape = SegmentedButtonDefaults.itemShape(i, ValidityUnit.entries.size),
+                            label = { Text(u.title()) },
+                        )
+                    }
                 }
+                Text(
+                    "The next check falls due this long after the latest reading; with no reading yet, it is due now.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-        },
-        confirmButton = {
-            TextButton(enabled = name.isNotBlank(), onClick = { onSave(name.trim()) }) {
-                Text(if (existing == null) "Add" else "Save")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+        }
+        Text(
+            "The alert shows on Home from the day the check is due until a reading is recorded.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(
+            enabled = problem == null,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                val base = existing ?: CreditAgency(name = "", displayOrder = 0)
+                // A calendar reminder whose date was left alone keeps counting from where it did.
+                val unchanged = existing?.schedule == BillSchedule.CALENDAR && due == shownDue
+                onSave(
+                    base.copy(
+                        name = name.trim(),
+                        schedule = schedule,
+                        everyMonths = months ?: 1,
+                        firstDue = if (unchanged) existing?.firstDue else due,
+                        validity = validityCount,
+                        validityUnit = validityUnit,
+                    )
+                )
+            },
+        ) { Text(problem ?: if (existing == null) "Add" else "Save") }
+        if (onDelete != null) OutlinedButton(
+            onClick = onDelete,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Delete agency", color = MaterialTheme.colorScheme.error)
+        }
+    }
 }

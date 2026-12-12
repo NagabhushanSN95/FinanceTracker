@@ -67,5 +67,16 @@ object Migrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(M11_12, M12_13, M13_14, M14_15, M15_16)
+    /** 5.3.3: a credit agency can remind about its next reading, by the calendar or by validity; none to begin with. */
+    val M16_17: Migration = object : Migration(16, 17) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE `credit_agencies` ADD COLUMN `schedule` TEXT")
+            connection.execSQL("ALTER TABLE `credit_agencies` ADD COLUMN `every_months` INTEGER NOT NULL DEFAULT 1")
+            connection.execSQL("ALTER TABLE `credit_agencies` ADD COLUMN `first_due` TEXT")
+            connection.execSQL("ALTER TABLE `credit_agencies` ADD COLUMN `validity` INTEGER")
+            connection.execSQL("ALTER TABLE `credit_agencies` ADD COLUMN `validity_unit` TEXT NOT NULL DEFAULT 'DAYS'")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(M11_12, M12_13, M13_14, M14_15, M15_16, M16_17)
 }

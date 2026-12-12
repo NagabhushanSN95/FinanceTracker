@@ -10,10 +10,10 @@ import com.nagabhushansn95.financetracker.data.db.entity.Account
 import com.nagabhushansn95.financetracker.data.db.entity.AccountType
 import com.nagabhushansn95.financetracker.data.db.entity.Bill
 import com.nagabhushansn95.financetracker.data.db.entity.BillSchedule
-import com.nagabhushansn95.financetracker.data.db.entity.ValidityUnit
 import com.nagabhushansn95.financetracker.data.db.entity.Category
 import com.nagabhushansn95.financetracker.data.db.entity.TransactionEntity
 import com.nagabhushansn95.financetracker.data.db.entity.TransactionKind
+import com.nagabhushansn95.financetracker.data.db.entity.ValidityUnit
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -325,6 +325,34 @@ class BillsRepositoryTest {
         } catch (e: IllegalArgumentException) {
             assertTrue(e.message!!.contains("score"))
         }
+        // A reminder keeps only the fields it uses, and says what is missing.
+        val agency = db.billDao().getAgencies().single()
+        repository.updateAgency(
+            agency.copy(
+                schedule = BillSchedule.DURATION, validity = 30, firstDue = today, everyMonths = 3
+            )
+        )
+        val byValidity = db.billDao().getAgencies().single()
+        assertEquals(30, byValidity.validity)
+        assertNull(byValidity.firstDue)
+        assertEquals(1, byValidity.everyMonths)
+        repository.updateAgency(byValidity.copy(schedule = BillSchedule.CALENDAR, firstDue = today))
+        assertNull(db.billDao().getAgencies().single().validity)
+        try {
+            repository.updateAgency(
+                byValidity.copy(
+                    schedule = BillSchedule.CALENDAR,
+                    firstDue = null
+                )
+            ); fail("no date")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("next check"))
+        }
+        val experian = repository.addAgency(
+            agency.copy(name = " Experian ", schedule = BillSchedule.CALENDAR, firstDue = today)
+        )
+        assertEquals(listOf("CIBIL", "Experian"), db.billDao().getAgencies().map { it.name })
+        repository.deleteAgency(experian)
         repository.deleteAgency(cibil)
         assertTrue(db.billDao().getScores().isEmpty())
     }

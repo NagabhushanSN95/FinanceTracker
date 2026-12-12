@@ -137,19 +137,18 @@ class SummaryViewModel(application: Application) : AndroidViewModel(application)
 
     /**
      * Home's Alerts card: deposits past maturity, premiums falling due, cover, service and emission tests ending,
-     * and bills falling due, within the run-ups set in Settings.
+     * and bills falling due, within the run-ups set in Settings; and credit score checks from their day onward.
      */
     val alerts: StateFlow<List<Alert>> = combine(
         investmentAlerts,
         bills,
         prefs.alertThresholdsFlow,
-    ) { investments, billViews, thresholds ->
+        combine(db.billDao().observeAgencies(), db.billDao().observeScores()) { a, s -> a to s },
+    ) { investments, billViews, thresholds, (agencies, scores) ->
+        val today = java.time.LocalDate.now()
         Alerts.sorted(
-            investments + Alerts.forBills(
-                billViews,
-                java.time.LocalDate.now(),
-                thresholds
-            )
+            investments + Alerts.forBills(billViews, today, thresholds) +
+                    Alerts.forScores(agencies, scores, today)
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

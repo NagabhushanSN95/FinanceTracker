@@ -298,7 +298,8 @@ class BillsViewModel(application: Application) : AndroidViewModel(application) {
         repository.deletePayment(paymentId)
     }
 
-    fun addAgency(name: String) = write("Could not add the agency") { repository.addAgency(name) }
+    fun addAgency(draft: CreditAgency) =
+        write("Could not add the agency") { repository.addAgency(draft) }
     fun updateAgency(agency: CreditAgency) =
         write("Could not save the agency") { repository.updateAgency(agency) }
 

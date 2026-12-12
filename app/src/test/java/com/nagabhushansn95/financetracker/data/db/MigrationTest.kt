@@ -1,14 +1,14 @@
 package com.nagabhushansn95.financetracker.data.db
 
-import com.nagabhushansn95.financetracker.data.db.entity.BillAlert
-import com.nagabhushansn95.financetracker.data.bills.Bills
-import com.nagabhushansn95.financetracker.data.db.entity.ValidityUnit
 import android.content.Context
-import androidx.sqlite.driver.bundled.BundledSQLiteDriver
-import androidx.sqlite.execSQL
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteStatement
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
 import androidx.test.core.app.ApplicationProvider
+import com.nagabhushansn95.financetracker.data.bills.Bills
+import com.nagabhushansn95.financetracker.data.db.entity.BillAlert
+import com.nagabhushansn95.financetracker.data.db.entity.ValidityUnit
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -155,6 +155,45 @@ class MigrationTest {
             assertEquals("Every 180 days from the last payment", Bills.scheduleText(bill))
         } finally {
             db.close()
+        }
+    }
+
+    @Test
+    fun aSchema16FileKeepsItsAgenciesAndScoresWithNoReminderSet() = runTest {
+        val file = context.getDatabasePath("migration-test-16.db")
+        file.parentFile?.mkdirs()
+        listOf("", "-wal", "-shm", "-journal").forEach { File(file.path + it).delete() }
+
+        createFromExportedSchema(file, 16)
+        BundledSQLiteDriver().open(file.path).using { c ->
+            c.execSQL("INSERT INTO credit_agencies (id, name, display_order) VALUES (1, 'CIBIL', 1)")
+            c.execSQL("INSERT INTO credit_scores (agency_id, date, score) VALUES (1, '2026-11-04', 780)")
+        }
+
+        val db = AppDatabase.create(context, "migration-test-16.db")
+        try {
+            val agency = db.billDao().getAgencies().single()
+            assertEquals("CIBIL", agency.name)
+            assertEquals(null, agency.schedule)
+            assertEquals(1, agency.everyMonths)
+            assertEquals(null, agency.firstDue)
+            assertEquals(null, agency.validity)
+            assertEquals(ValidityUnit.DAYS, agency.validityUnit)
+            assertEquals(listOf(780), db.billDao().getScores().map { it.score })
+            // A reminder set now is kept.
+            db.billDao().updateAgency(
+                agency.copy(
+                    schedule = com.nagabhushansn95.financetracker.data.db.entity.BillSchedule.DURATION,
+                    validity = 30
+                )
+            )
+            assertEquals(30, db.billDao().getAgencies().single().validity)
+        } finally {
+            db.close()
+        }
+        BundledSQLiteDriver().open(file.path).using { c ->
+            c.prepare("PRAGMA user_version")
+                .using { s -> s.step(); assertEquals(AppDatabase.SCHEMA_VERSION, s.getInt(0)) }
         }
     }
 

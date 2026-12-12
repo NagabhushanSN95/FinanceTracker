@@ -63,6 +63,8 @@ fun SummaryScreen(
     onOpenAlert: (InstrumentType, Long) -> Unit = { _, _ -> },
     /** A tap on a bill's alert opens the bill; bills are not behind the unlock. */
     onOpenBill: (Long) -> Unit = {},
+    /** A tap on a credit score check's alert opens the Credit score screen, where a reading is recorded. */
+    onOpenScores: () -> Unit = {},
     investmentsUnlocked: Boolean = true,
     onToggleInvestments: () -> Unit = {},
     viewModel: SummaryViewModel = viewModel()
@@ -82,7 +84,8 @@ fun SummaryScreen(
                 alerts,
                 investmentsUnlocked,
                 onOpenAlert,
-                onOpenBill
+                onOpenBill,
+                onOpenScores,
             )
         }
         item { TotalsCard(state, onLongPress = onToggleInvestments) }
@@ -120,6 +123,7 @@ private fun AlertsCard(
     unlocked: Boolean,
     onOpen: (InstrumentType, Long) -> Unit,
     onOpenBill: (Long) -> Unit,
+    onOpenScores: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(vertical = 8.dp)) {
@@ -157,9 +161,10 @@ private fun AlertsCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = a.billId != null || unlocked) {
+                        .clickable(enabled = a.billId != null || a.agencyId != null || unlocked) {
                             val bill = a.billId
                             if (bill != null) onOpenBill(bill)
+                            else if (a.agencyId != null) onOpenScores()
                             else if (a.instrumentType != null && a.instrumentId != null) onOpen(
                                 a.instrumentType,
                                 a.instrumentId

@@ -31,11 +31,11 @@ data class AlertThresholds(
     }
 }
 
-enum class AlertKind { DEPOSIT_MATURED, PREMIUM_DUE, COVER_ENDS, SERVICE_DUE, EMISSION_EXPIRES, BILL_DUE }
+enum class AlertKind { DEPOSIT_MATURED, PREMIUM_DUE, COVER_ENDS, SERVICE_DUE, EMISSION_EXPIRES, BILL_DUE, SCORE_CHECK_DUE }
 
 /**
  * One line of Home's Alerts card. [daysLeft] is negative once the date has passed. An alert is about an instrument
- * (a deposit, policy or vehicle) or about a bill, never both.
+ * (a deposit, policy or vehicle), about a bill, or about a credit agency's next reading: one of the three.
  */
 data class Alert(
     val kind: AlertKind,
@@ -46,6 +46,7 @@ data class Alert(
     val date: LocalDate,
     val daysLeft: Long,
     val billId: Long? = null,
+    val agencyId: Long? = null,
 )
 
 object Alerts {
@@ -189,6 +190,46 @@ object Alerts {
             next.due,
             days,
             billId = v.bill.id,
+        )
+    }
+
+    /**
+     * Credit agencies whose next reading is due today or was due earlier. There is no run-up: a score check costs
+     * nothing when late, so it lists from its day onward. The detail carries the last reading.
+     */
+    fun forScores(
+        agencies: List<com.nagabhushansn95.financetracker.data.db.entity.CreditAgency>,
+        scores: List<com.nagabhushansn95.financetracker.data.db.entity.CreditScore>,
+        today: LocalDate,
+    ): List<Alert> = agencies.mapNotNull { agency ->
+        val own = scores.filter { it.agencyId == agency.id }
+        val due = com.nagabhushansn95.financetracker.data.bills.ScoreChecks.nextDue(
+            agency,
+            own.map { it.date },
+            today
+        )
+            ?: return@mapNotNull null
+        val days = ChronoUnit.DAYS.between(today, due)
+        if (days > 0) return@mapNotNull null
+        val last = own.maxWithOrNull(compareBy({ it.date }, { it.id }))
+        Alert(
+            AlertKind.SCORE_CHECK_DUE,
+            null,
+            null,
+            "${agency.name} credit score",
+            "Check ${phrase(days)} · " + (last?.let {
+                "last ${it.score} on ${
+                    it.date.format(
+                        java.time.format.DateTimeFormatter.ofPattern(
+                            "d MMM yyyy",
+                            java.util.Locale.ENGLISH
+                        )
+                    )
+                }"
+            } ?: "no reading yet"),
+            due,
+            days,
+            agencyId = agency.id,
         )
     }
 

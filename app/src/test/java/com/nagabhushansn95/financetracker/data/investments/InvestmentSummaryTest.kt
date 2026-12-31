@@ -7,10 +7,10 @@ import com.nagabhushansn95.financetracker.data.db.TestDb
 import com.nagabhushansn95.financetracker.data.db.entity.Account
 import com.nagabhushansn95.financetracker.data.db.entity.AccountType
 import com.nagabhushansn95.financetracker.data.db.entity.FxRate
-import com.nagabhushansn95.financetracker.data.db.entity.Security
 import com.nagabhushansn95.financetracker.data.db.entity.Instrument
 import com.nagabhushansn95.financetracker.data.db.entity.InstrumentType
 import com.nagabhushansn95.financetracker.data.db.entity.PriceSource
+import com.nagabhushansn95.financetracker.data.db.entity.Security
 import com.nagabhushansn95.financetracker.data.db.entity.TransactionEntity
 import com.nagabhushansn95.financetracker.data.db.entity.TransactionKind
 import com.nagabhushansn95.financetracker.data.db.insertListed
@@ -575,5 +575,40 @@ class InvestmentSummaryTest {
         assertEquals(row.currentValue, summary.total.current, 0.01)
         // The one cash flow behind the XIRR is in rupees too.
         assertEquals(-40.0069 * 94.635, row.position.cashFlows.single().amount, 0.01)
+    }
+
+    /** The rupees that bring a line to the edge of its tolerance band and to its target, at today's total. */
+    @Test
+    fun rupeesToTheBandAndToTheTarget() {
+        fun line(current: Double, target: Double? = 0.25, tolerance: Double? = 0.02) = SummaryLine(
+            id = null,
+            name = "x",
+            invested = 0.0,
+            current = current,
+            realised = 0.0,
+            income = 0.0,
+            xirr = null,
+            targetPct = target,
+            tolerancePct = tolerance,
+        )
+
+        val total = 1_000.0                       // target 250, band 230 to 270
+        // Under the band: put in up to its lower edge, or up to the target.
+        assertEquals(130.0, line(100.0).toBand(total)!!, 1e-9)
+        assertEquals(150.0, line(100.0).toTarget(total)!!, 1e-9)
+        // Over the band: take out down to its upper edge, or down to the target.
+        assertEquals(-30.0, line(300.0).toBand(total)!!, 1e-9)
+        assertEquals(-50.0, line(300.0).toTarget(total)!!, 1e-9)
+        // Inside the band nothing is needed, though the target is still a little away.
+        assertEquals(0.0, line(240.0).toBand(total)!!, 0.0)
+        assertEquals(10.0, line(240.0).toTarget(total)!!, 1e-9)
+        assertEquals(0.0, line(270.0).toBand(total)!!, 0.0)
+        // The amount to the target is the drift in rupees, the other way.
+        assertEquals(-line(300.0).drift(total)!! * total, line(300.0).toTarget(total)!!, 1e-9)
+        // No tolerance: there is no band. No target: neither figure.
+        assertEquals(null, line(100.0, tolerance = null).toBand(total))
+        assertEquals(150.0, line(100.0, tolerance = null).toTarget(total)!!, 1e-9)
+        assertEquals(null, line(100.0, target = null).toBand(total))
+        assertEquals(null, line(100.0, target = null).toTarget(total))
     }
 }

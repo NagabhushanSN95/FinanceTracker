@@ -24,7 +24,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -384,6 +383,7 @@ private fun SectionCard(
                 section.accounts.forEach {
                     AccountRow(
                         it,
+                        rupees = section.rupees[it.id],
                         onLongPress = { onAccountLongPress(it.id) })
                 }
             }
@@ -394,7 +394,7 @@ private fun SectionCard(
 /** A tap does nothing (stray touches must not open anything); press and hold adds a transaction to the account. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AccountRow(account: Account, onLongPress: () -> Unit) {
+private fun AccountRow(account: Account, rupees: Double? = null, onLongPress: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -407,10 +407,18 @@ private fun AccountRow(account: Account, onLongPress: () -> Unit) {
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyLarge
         )
-        Text(
-            MoneyFormat.amount(account.balance, account.currency),
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (account.balance < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-        )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                MoneyFormat.amount(account.balance, account.currency),
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (account.balance < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            )
+            // A foreign demat account: what it adds to the section's total, at the latest rate.
+            if (rupees != null) Text(
+                "≈ " + MoneyFormat.amount(rupees),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

@@ -108,6 +108,25 @@ data class SummaryLine(
         val tolerance = tolerancePct ?: return false
         return kotlin.math.abs(d) > tolerance
     }
+
+    /**
+     * The rupees to put into the line (+) or take out of it (−) for it to sit on its target share of
+     * [totalCurrent], the total staying as it is: money moved from or to the rest of the portfolio. It is the drift
+     * in rupees with the sign turned. Null when there is no target.
+     */
+    fun toTarget(totalCurrent: Double): Double? = targetPct?.let { it * totalCurrent - current }
+
+    /**
+     * The same to the nearer edge of the tolerance band around the target, the least that brings the line back in;
+     * zero while it is inside the band. Null when there is no target or no tolerance.
+     */
+    fun toBand(totalCurrent: Double): Double? {
+        val target = targetPct ?: return null
+        val tolerance = tolerancePct ?: return null
+        if (!offTarget(totalCurrent)) return 0.0
+        val edge = if (shareOf(totalCurrent) < target) target - tolerance else target + tolerance
+        return edge * totalCurrent - current
+    }
 }
 
 data class InvestmentSummary(

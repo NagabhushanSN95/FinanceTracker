@@ -27,10 +27,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -502,6 +500,12 @@ fun AllocationBar(
 /** Everything about a line, two metrics per row, with full amounts: what press and hold on a row shows. */
 @Composable
 fun LineDetails(line: SummaryLine, s: InvestmentSummary, indent: Dp) {
+    /** "+₹45,000.00" to put in, "-₹12,000.00" to take out, "₹0.00" when nothing is needed. */
+    fun signedAmount(value: Double): String = when {
+        kotlin.math.abs(value) < 0.005 -> MoneyFormat.amount(0.0)
+        value > 0 -> "+" + MoneyFormat.amount(value)
+        else -> MoneyFormat.amount(value)
+    }
     val pairs: List<Triple<String, String, Double?>> = listOf(
         Triple("Invested", MoneyFormat.amount(line.invested), null),
         Triple("Current", MoneyFormat.amount(line.current), null),
@@ -523,6 +527,13 @@ fun LineDetails(line: SummaryLine, s: InvestmentSummary, indent: Dp) {
             line.drift(s.total.current)?.let { (if (it >= 0) "+" else "") + pct(it) } ?: "—",
             line.drift(s.total.current)
                 ?.let { if (line.offTarget(s.total.current)) -1.0 else 1.0 }),
+        // What to put in (+) or take out (−) at today's total: to the edge of the tolerance band, and to the target.
+        Triple("To reach the band", line.toBand(s.total.current)?.let(::signedAmount) ?: "—", null),
+        Triple(
+            "To reach the target",
+            line.toTarget(s.total.current)?.let(::signedAmount) ?: "—",
+            null
+        ),
         Triple("Goal share", line.goalPct?.let(::pct) ?: "—", null),
         Triple("Wealth share", line.wealthPct?.let(::pct) ?: "—", null),
     )

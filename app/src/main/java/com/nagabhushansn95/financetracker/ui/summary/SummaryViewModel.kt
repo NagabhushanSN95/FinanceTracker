@@ -26,15 +26,20 @@ data class SummarySection(
     val type: AccountType,
     val title: String,
     val accounts: List<Account>,
-    /** Sum of the INR accounts in this section. Foreign-currency accounts are listed but not summed. */
+    /**
+     * Sum of the INR accounts in this section. Foreign-currency accounts are listed but not summed, except under
+     * Demat, where they join at the latest exchange rate known ([rupees]).
+     */
     val totalInr: Double,
     val collapsed: Boolean,
+    /** Demat only: what each foreign-currency account is worth in rupees today, by account id. */
+    val rupees: Map<Long, Double> = emptyMap(),
 )
 
 data class SummaryUiState(
-    /** Wallets, Banks (with Demat), Credit Cards. */
+    /** Wallets, Banks, Credit Cards, Demat. */
     val sections: List<SummarySection> = emptyList(),
-    /** Cash accounts only (wallets, banks, credit cards, demat), INR. */
+    /** Wallets, banks and credit cards, INR. Money lying with the broker is not in it: Demat has its own total. */
     val cashInr: Double = 0.0,
     /** Provident funds, shown under Investments (plan 4.1); instruments join them in milestone C. */
     val providentFunds: List<Account> = emptyList(),
@@ -62,22 +67,17 @@ class SummaryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     val state: StateFlow<SummaryUiState> =
-        combine(db.accountDao().observeVisible(), collapsed) { accounts, collapsedMap ->
-            val sections = SUMMARY_SECTIONS.mapNotNull { (type, members) ->
-                val ofType = accounts.filter { it.accountType in members }
-                if (ofType.isEmpty()) null
-                else SummarySection(
-                    type = type,
-                    title = titleOf(type),
-                    accounts = ofType,
-                    totalInr = ofType.filter { it.currency == "INR" }.sumOf { it.balance },
-                    collapsed = collapsedMap[type] ?: false,
-                )
-            }
+        combine(
+            db.accountDao().observeVisible(),
+            collapsed,
+            db.instrumentDao().observeFxRates(),
+        ) { accounts, collapsedMap, fxRates ->
+            val sections =
+                sectionsOf(accounts, collapsedMap, InvestmentSummaryBuilder.latestFx(fxRates))
             val pf = accounts.filter { it.accountType == AccountType.PROVIDENT_FUND }
             SummaryUiState(
                 sections = sections,
-                cashInr = sections.sumOf { it.totalInr },
+                cashInr = cashOf(sections),
                 providentFunds = pf,
                 providentFundsInr = pf.filter { it.currency == "INR" }.sumOf { it.balance },
                 loaded = true,
@@ -173,12 +173,42 @@ class SummaryViewModel(application: Application) : AndroidViewModel(application)
             AccountType.PROVIDENT_FUND,
         )
 
-        /** Summary sections: Demat accounts are listed under Banks (plan 4.1); provident funds go to Investments. */
-        val SUMMARY_SECTIONS = listOf(
-            AccountType.WALLET to setOf(AccountType.WALLET),
-            AccountType.BANK to setOf(AccountType.BANK, AccountType.DEMAT),
-            AccountType.CREDIT_CARD to setOf(AccountType.CREDIT_CARD),
-        )
+        /**
+         * Summary sections, the same as Manage › Accounts shows, so the order set there is the order here; provident
+         * funds go to Investments.
+         */
+        val SUMMARY_SECTIONS = SECTION_ORDER.filter { it != AccountType.PROVIDENT_FUND }
+
+        /**
+         * Home's account sections. [fxToInr] is the latest rate per currency into rupees; a foreign demat account
+         * with no rate is listed but left out of the total.
+         */
+        fun sectionsOf(
+            accounts: List<Account>,
+            collapsed: Map<AccountType, Boolean> = emptyMap(),
+            fxToInr: Map<String, Double> = emptyMap(),
+        ): List<SummarySection> = SUMMARY_SECTIONS.mapNotNull { type ->
+            val ofType = accounts.filter { it.accountType == type }
+            if (ofType.isEmpty()) return@mapNotNull null
+            val rupees =
+                if (type != AccountType.DEMAT) emptyMap()
+                else ofType.filter { it.currency != "INR" }.mapNotNull { a ->
+                    fxToInr[a.currency]?.let { a.id to a.balance * it }
+                }.toMap()
+            SummarySection(
+                type = type,
+                title = titleOf(type),
+                accounts = ofType,
+                totalInr = ofType.filter { it.currency == "INR" }
+                    .sumOf { it.balance } + rupees.values.sum(),
+                collapsed = collapsed[type] ?: false,
+                rupees = rupees,
+            )
+        }
+
+        /** The "Cash & bank" figure: wallets and banks less what the credit cards owe. */
+        fun cashOf(sections: List<SummarySection>): Double =
+            sections.filter { it.type != AccountType.DEMAT }.sumOf { it.totalInr }
 
         fun titleOf(type: AccountType): String = when (type) {
             AccountType.WALLET -> "Wallets"

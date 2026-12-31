@@ -24,6 +24,7 @@ private val SECTIONS = listOf(
     """,
     "Accounts and instruments" to """
         Accounts hold cash: wallets, banks, credit cards (negative balance = outstanding), demat and provident funds. They are added and edited under Manage › Accounts.
+        On Home, "Cash & bank" is wallets plus banks less what the credit cards owe. Demat accounts have a section of their own; its total adds a foreign currency account at the latest exchange rate fetched with the prices.
         Instruments are what you invest in; they never hold cash themselves. Each kind lives on its own screen under Investments:
         the + there adds one (a deposit, a policy, a stock, a fund, a loan), the pencil on its screen edits it, and its screen is where it is deleted.
         Provident funds are accounts, so they come from Manage › Accounts and show under Investments once added.
@@ -57,6 +58,8 @@ private val SECTIONS = listOf(
         down to the funds, stocks, deposits and policies still held, largest first. What is no longer held is added up in one Closed line,
         so the rows add up to the row above them; it opens to those instruments, the last one closed first. A group or a risk level made of one sub-category opens straight to its instruments.
         A tap on an instrument opens its screen. Press and hold any row for all its figures in full.
+        For a row with a target, To reach the target is the money to put in (+) or take out (−) for it to hold exactly its target share, and To reach the band the least that brings it back inside its tolerance (zero when it already is).
+        Both are worked out at today's total, as money moved from or to your other investments; fresh money raises the total, and the targets with it.
     """,
     "Price position" to """
         The Mutual funds and Stocks & ETFs lists can show three scores that place today's price (or NAV) against the security's own history.
